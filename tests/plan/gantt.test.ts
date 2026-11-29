@@ -17,6 +17,110 @@ function planned(data: PlanGanttSpec = source) {
   return result.frame;
 }
 
+it('groups several jobs into each resource row, preserving empty rows and task identity', () => {
+  const data = {
+    ...source,
+    resources: [
+      {id: 'north', label: 'North depot'}, {id: 'south', label: 'South depot'}, {id: 'idle', label: 'Available depot'},
+    ],
+    tasks: [
+      {id: 'first', label: 'First delivery', resourceId: 'south', start: 0, end: 10},
+      {id: 'collect', label: 'Collection', resourceId: 'north', start: 10, end: 20, dependencies: ['first']},
+      {id: 'second', label: 'Second delivery', resourceId: 'south', start: 20, end: 30, dependencies: ['collect']},
+    ],
+  } satisfies PlanGanttSpec;
+  const frame = planned(data);
+  expect(frame.ganttRows).toMatchObject({total: 3, groupBy: 'resource'});
+  expect(frame.yLabels?.map(row => row.id)).toEqual(['north', 'south', 'idle']);
+  const south = frame.observations.filter(task => task.interval?.rowId === 'south');
+  expect(south.map(task => task.id.pointId)).toEqual(['first', 'second']);
+  expect(south[0]!.y).toBe(south[1]!.y);
+  expect(south[0]!.interval?.rowLabel).toBe('South depot');
+  expect(frame.ganttDependencies?.map(({fromId, toId}) => [fromId, toId])).toEqual([
+    ['first', 'collect'], ['collect', 'second'],
+  ]);
+  const hit = preparePlanRegionHit(frame);
+  for (const point of south) expect(hit?.query(point.x, point.y)?.id.pointId).toBe(point.id.pointId);
+
+  const result = planChart(data, {...options, gantt: {groupBy: 'task'}});
+  if (result.status === 'invalid') throw Error(result.diagnostic.reason);
+  expect(result.frame.yLabels?.map(row => row.id)).toEqual(['first', 'collect', 'second']);
+  const windowed = planChart(data, {...options, height: 120, gantt: {rowHeight: 40, firstRow: 1}});
+  if (windowed.status === 'invalid') throw Error(windowed.diagnostic.reason);
+  expect(windowed.frame.yLabels?.map(row => row.id)).toEqual(['south']);
+  expect(windowed.frame.observations.map(task => task.id.pointId)).toEqual(['first', 'second']);
+  expect(windowed.frame.ganttDependencies).toEqual([]);
+});
+
+it('rejects invalid resource declarations or missing assignments in resource view', () => {
+  const resources = [{id: 'studio', label: 'Studio'}];
+  const data = {...source, resources};
+  expect(planChart(data, options)).toMatchObject({status: 'invalid', diagnostic: {reason: 'GANTT_RESOURCE_ASSIGNMENT_REQUIRED'}});
+  expect(planChart({...data, resources: [...resources, ...resources]}, options))
+    .toMatchObject({status: 'invalid', diagnostic: {reason: 'DUPLICATE_ID'}});
+  expect(planChart({...data, tasks: [{id: 'task', label: 'Task', start: 0, end: 1, resourceId: 'missing'}]}, options))
+    .toMatchObject({status: 'invalid', diagnostic: {reason: 'UNKNOWN_GANTT_RESOURCE'}});
+});
+
+it('inherits connector defaults and applies per-dependency style and geometry', () => {
+  const data = {...source, tasks: [
+    {id: 'origin', label: 'Origin', start: 0, end: 4},
+    {id: 'next', label: 'Next', start: 10, end: 15,
+      dependencies: [{from: 'origin', routing: 'straight', dash: 'dotted', startMarker: 'diamond', endMarker: 'none'}]},
+    {id: 'finish', label: 'Finish', start: 20, end: 25, dependencies: ['next']},
+  ]} satisfies PlanGanttSpec;
+  const r = planChart(data, {...options, gantt: {connectors: {color: '#3050cc', width: 2, cornerRadius: 5}}});
+  if (r.status === 'invalid') throw Error(r.diagnostic.reason);
+  expect(r.frame.ganttTasks?.[1]?.dependencies).toEqual(['origin']);
+  const [straight, rounded] = r.frame.ganttDependencies!;
+  expect(straight).toMatchObject({fromId: 'origin', toId: 'next', style: {color: '#3050cc', width: 2, dash: 'dotted'}});
+  expect(straight?.commands.map(command => command.type)).toEqual(['M', 'L', 'M', 'L', 'L', 'L', 'Z']);
+  expect(rounded?.commands.some(command => command.type === 'Q')).toBe(true);
+  expect(rounded?.style).toEqual({color: '#3050cc', width: 2});
+  for (const dependencies of [[{from: 'no-such-task'}], ['origin', {from: 'origin'}], [{from: 'origin', width: -1}]] as const) {
+    expect(planChart({...data, tasks: [data.tasks[0]!, {...data.tasks[1]!, dependencies}]}, options).status).toBe('invalid');
+  }
+});
+
+it('transposes the timeline, task geometry and hit regions while keeping time on logical viewport X', () => {
+  const horizontal = planChart(source, {...options, width: 330, height: 640});
+  const vertical = planChart(source, {...options, gantt: {orientation: 'vertical'}});
+  if (horizontal.status === 'invalid' || vertical.status === 'invalid') throw Error('Expected valid plans');
+  expect(vertical.frame.ganttRows?.orientation).toBe('vertical');
+  expect(vertical.frame.labels.map(label => label.label)).toEqual(horizontal.frame.yLabels?.map(label => label.label));
+  expect(vertical.frame.grid.map(tick => [tick.y, tick.label])).toEqual(horizontal.frame.labels.map(tick => [tick.x, tick.label]));
+  expect(vertical.frame.viewport?.axes).toBe('x');
+  expect(vertical.frame.viewport?.plot).toEqual({x: 18, y: 8, width: 578, height: 310});
+  const hit = preparePlanRegionHit(vertical.frame);
+  for (const [i, point] of vertical.frame.observations.entries()) {
+    const original = horizontal.frame.observations[i]!;
+    expect([point.x, point.y]).toEqual([original.y, original.x]);
+    expect(hit?.query(point.x, point.y)?.id).toEqual(point.id);
+  }
+  const viewport = vertical.frame.viewport;
+  if (!viewport) throw Error('Expected viewport');
+  const zoom = transformPlanViewport(viewport, {type: 'zoom', factor: 2});
+  expect(zoom).toMatchObject({status: 'ok', value: {x: [7.5, 22.5]}});
+});
+
+it('derives parent dates from nested children even when collapsed', () => {
+  const schedule = {...source, tasks: [
+    {id: 'next', label: 'Next phase', parentId: 'parent', summary: 'children', collapsed: true},
+    {id: 'parent', label: 'Entire project', summary: 'children'},
+    {id: 'kickoff', label: 'Kickoff', parentId: 'next', start: 1, end: 2},
+    {id: 'due', label: 'Due date', parentId: 'next', start: 7, milestone: true},
+    {id: 'pending', label: 'Pending', parentId: 'parent', start: null, end: null},
+  ]} satisfies PlanGanttSpec;
+  const frame = planned(schedule);
+  expect(frame.ganttTasks?.slice(0, 2)).toMatchObject([
+    {id: 'parent', start: 1, end: 7, dateSource: 'children', missing: false},
+    {id: 'next', start: 1, end: 7, dateSource: 'children', collapsed: true},
+  ]);
+  expect(frame.observations.map(point => point.id.pointId)).toEqual(['parent', 'next']);
+  expect(planChart({...schedule, tasks: [schedule.tasks[1]!]}, options))
+    .toMatchObject({status: 'invalid', diagnostic: {reason: 'GANTT_SUMMARY_WITHOUT_CHILDREN'}});
+});
+
 it('plans the hierarchy, progress, missing dates, a milestone and dependencies through the public entry point', () => {
   const frame = planned();
   expect(frame.family).toBe('gantt');

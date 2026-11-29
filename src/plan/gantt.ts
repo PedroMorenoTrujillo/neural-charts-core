@@ -1,10 +1,10 @@
-import {color, fail, number, record, text, type RecordValue} from '../internal/data/validation.js';
+import {choice, color, fail, number, record, text, type RecordValue} from '../internal/data/validation.js';
 import {defaultPalette} from '../internal/chart/presentation.js';
-import type {Plot} from '../internal/layout/frame.js';
-import type {PlanGanttDependency, PlanGanttFrame, PlanGanttResult, PlanGanttSpec, PlanGanttTaskSummary} from '../public/gantt-plan-types.js';
+import type {PlanGanttConnectorOptions, PlanGanttDependency, PlanGanttFrame, PlanGanttResource, PlanGanttResult, PlanGanttRows, PlanGanttSpec, PlanGanttTaskSummary} from '../public/gantt-plan-types.js';
 import type {PlanBar, PlanCommand, PlanOptions} from '../public/plan-types.js';
 import type {PlanTemporalAxis} from '../public/temporal-plan-types.js';
 import {planningFailure} from './diagnostics.js';
+import {ganttConnectorOptions, ganttDependency, ganttPredecessor, type GanttAnchor} from './gantt-connector.js';
 import {freezePlan, isReusablePlanArray} from './input.js';
 import {optionalBoolean, parseTemporalAxis, temporalOptions, temporalProjection, temporalValue} from './temporal-axis.js';
 import {hitRectangle, rectangleCommands} from './xrange.js';
@@ -13,15 +13,18 @@ const MAX_DEPENDENCIES_PER_TASK = 64;
 const ROW_GAP_RATIO = .16;
 const SERIES_ID = 'tasks';
 const SERIES_IDS = new Set([SERIES_ID]);
-const TASK_FIELDS = new Set(['id', 'label', 'parentId', 'collapsed', 'dependencies', 'start', 'end', 'completed', 'milestone']);
+const TASK_FIELDS = new Set(['id', 'label', 'parentId', 'resourceId', 'collapsed', 'dependencies', 'start', 'end', 'completed', 'milestone', 'summary']);
 const NO_DEPENDENCIES: readonly string[] = Object.freeze([]);
 const preparedSchedules = new WeakMap<object, Map<PlanTemporalAxis['type'], PreparedSchedule>>();
 
-type Task = Omit<PlanGanttTaskSummary, 'depth' | 'hasChildren' | 'collapsed' | 'visible'> & {
+type Task = Omit<PlanGanttTaskSummary, 'depth' | 'hasChildren' | 'collapsed' | 'visible' | 'start' | 'end' | 'missing'> & {
   depth: number;
   hasChildren: boolean;
   collapsed: boolean;
   visible: boolean;
+  start: number | null;
+  end: number | null;
+  missing: boolean;
 };
 
 interface PreparedSchedule {
@@ -29,6 +32,9 @@ interface PreparedSchedule {
   readonly rows: readonly PlanGanttTaskSummary[];
   readonly extent: readonly number[];
   readonly dependencyCount: number;
+  readonly connectorOverrides: ReadonlyMap<string, ReadonlyMap<string, PlanGanttConnectorOptions>>;
+  readonly hasResources: boolean;
+  resourceLayout?: ResourceLayout;
   hiddenTasks?: readonly PlanGanttTaskSummary[];
 }
 
@@ -46,7 +52,7 @@ function taskRecord(value: unknown, path: string): RecordValue {
   for (const key of Object.keys(task)) if (!TASK_FIELDS.has(key)) fail(path + '.' + key);
   if (!Object.hasOwn(task, 'id')) fail(path + '.id');
   if (!Object.hasOwn(task, 'label')) fail(path + '.label');
-  if (!Object.hasOwn(task, 'start')) fail(path + '.start');
+  if (!Object.hasOwn(task, 'start') && task.summary === undefined) fail(path + '.start');
   return task;
 }
 
@@ -59,18 +65,24 @@ function prepareSchedule(input: unknown, axis: PlanTemporalAxis, limit: number):
   const source = taskArray(input, limit, 'spec.tasks');
   const ids = new Map<string, number>();
   const tasks: Task[] = [];
+  const connectorOverrides = new Map<string, ReadonlyMap<string, PlanGanttConnectorOptions>>();
   const dependencyLimit = limit * 4;
   let min = Infinity, max = -Infinity;
   let dependencyCount = 0;
+  let hasResources = false;
+  let deriveDates = false;
   for (let index = 0; index < source.length; index++) {
     const path = `spec.tasks[${index}]`;
     const raw = taskRecord(source[index], path);
     const id = text(raw.id, path + '.id', 256);
     if (ids.has(id)) fail(path + '.id', 'DUPLICATE_ID');
     const milestone = optionalBoolean(raw.milestone, path + '.milestone') ?? false;
+    const summary = raw.summary === undefined ? undefined : choice(raw.summary, ['children'], path + '.summary');
+    if (summary && (milestone || raw.start !== undefined || raw.end !== undefined)) fail(path, 'GANTT_SUMMARY_HAS_INTERVAL');
+    deriveDates ||= summary !== undefined;
     if (milestone && (raw.completed !== undefined || (raw.end !== undefined && raw.end !== null))) fail(path, 'MILESTONE_HAS_INTERVAL');
-    const start = temporalValue(raw.start, axis, path + '.start');
-    const end = milestone ? null : temporalValue(raw.end, axis, path + '.end');
+    const start = summary ? null : temporalValue(raw.start, axis, path + '.start');
+    const end = summary || milestone ? null : temporalValue(raw.end, axis, path + '.end');
     if (start !== null && end !== null) {
       if (end < start) fail(path + '.end', 'REVERSED_INTERVAL');
       if (!Number.isFinite(end - start)) fail(path, 'UNREPRESENTABLE_DURATION');
@@ -81,7 +93,7 @@ function prepareSchedule(input: unknown, axis: PlanTemporalAxis, limit: number):
     }
     const predecessors = raw.dependencies === undefined ? NO_DEPENDENCIES :
       taskArray(raw.dependencies, MAX_DEPENDENCIES_PER_TASK, path + '.dependencies');
-    const dependencies = predecessors.length ? parseDependencies(predecessors, path) : NO_DEPENDENCIES;
+    const dependencies = predecessors.length ? parseDependencies(predecessors, path, id, connectorOverrides) : NO_DEPENDENCIES;
     dependencyCount += predecessors.length;
     if (dependencyCount > dependencyLimit) fail(path + '.dependencies', 'RESOURCE_LIMIT');
     if (dependencies.length > 1 && new Set(dependencies).size !== dependencies.length) fail(path + '.dependencies', 'DUPLICATE_ID');
@@ -89,16 +101,19 @@ function prepareSchedule(input: unknown, axis: PlanTemporalAxis, limit: number):
     const label = text(raw.label, path + '.label', 256, true);
     const collapsed = optionalBoolean(raw.collapsed, path + '.collapsed') ?? false;
     const parentId = raw.parentId === undefined ? undefined : text(raw.parentId, path + '.parentId', 256);
+    const resourceId = raw.resourceId === undefined ? undefined : text(raw.resourceId, path + '.resourceId', 256);
+    hasResources ||= resourceId !== undefined;
     ids.set(id, index);
     tasks.push({id, label, depth: -1, hasChildren: false, collapsed, visible: true, milestone, start, end, dependencies,
       missing: start === null || (!milestone && end === null),
-      ...(parentId === undefined ? {} : {parentId}), ...(completed === undefined ? {} : {completed})});
+      ...(parentId === undefined ? {} : {parentId}), ...(completed === undefined ? {} : {completed}),
+      ...(resourceId === undefined ? {} : {resourceId}), ...(summary ? {dateSource: summary} : {})});
   }
   const parents = resolveLinks(tasks, ids);
   if (dependencyCount) checkDependencies(tasks, ids);
-  const {summaries, rows} = summarize(tasks, parents);
+  const {summaries, rows} = summarize(tasks, parents, deriveDates ? ids : undefined);
   const schedule: PreparedSchedule = {
-    tasks: summaries, rows, extent: min === Infinity ? [] : [min, max], dependencyCount,
+    tasks: summaries, rows, extent: min === Infinity ? [] : [min, max], dependencyCount, connectorOverrides, hasResources,
   };
   if (isReusablePlanArray(source)) {
     const modes = preparedSchedules.get(source) ?? new Map();
@@ -108,9 +123,25 @@ function prepareSchedule(input: unknown, axis: PlanTemporalAxis, limit: number):
   return schedule;
 }
 
-function parseDependencies(values: readonly unknown[], path: string): readonly string[] {
-  for (let i = 0; i < values.length; i++) text(values[i], `${path}.dependencies[${i}]`, 256);
-  return Object.freeze(values as readonly string[]);
+function parseDependencies(
+  values: readonly unknown[], path: string, toId: string, overrides: Map<string, ReadonlyMap<string, PlanGanttConnectorOptions>>,
+): readonly string[] {
+  let ids: string[] | undefined;
+  let styles: Map<string, PlanGanttConnectorOptions> | undefined;
+  for (let i = 0; i < values.length; i++) {
+    const entry = values[i], field = `${path}.dependencies[${i}]`;
+    if (typeof entry === 'string') {
+      const id = text(entry, field, 256);
+      ids?.push(id);
+    } else {
+      const {from, ...style} = ganttPredecessor(entry, field);
+      ids ??= values.slice(0, i) as string[];
+      ids.push(from);
+      (styles ??= new Map()).set(from, style);
+    }
+  }
+  if (styles) overrides.set(toId, styles);
+  return Object.freeze(ids ?? values as readonly string[]);
 }
 
 function resolveLinks(tasks: readonly Task[], ids: ReadonlyMap<string, number>): Int32Array | undefined {
@@ -160,9 +191,10 @@ function checkDependencies(tasks: readonly Task[], ids: ReadonlyMap<string, numb
   }
 }
 
-function summarize(tasks: Task[], parents: Int32Array | undefined) {
+function summarize(tasks: Task[], parents: Int32Array | undefined, idsForDates?: ReadonlyMap<string, number>) {
   if (!parents) {
-    for (const task of tasks) {
+    for (const [index, task] of tasks.entries()) {
+      if (task.dateSource) fail(`spec.tasks[${index}].summary`, 'GANTT_SUMMARY_WITHOUT_CHILDREN');
       task.depth = 0;
       task.collapsed = false;
       Object.freeze(task);
@@ -180,7 +212,7 @@ function summarize(tasks: Task[], parents: Int32Array | undefined) {
     nextSibling[i] = firstChild[parent]!;
     firstChild[parent] = i;
   }
-  const summaries: PlanGanttTaskSummary[] = [];
+  const summaries: Task[] = [];
   let visibleRows: PlanGanttTaskSummary[] | undefined;
   let index = firstChild[root]!;
   while (index >= 0) {
@@ -193,7 +225,8 @@ function summarize(tasks: Task[], parents: Int32Array | undefined) {
     task.collapsed &&= task.hasChildren;
     if (!task.visible) visibleRows ??= summaries.slice();
     else visibleRows?.push(task);
-    summaries.push(Object.freeze(task));
+    if (!idsForDates) Object.freeze(task);
+    summaries.push(task);
     if (child >= 0) {
       index = child;
       continue;
@@ -206,8 +239,33 @@ function summarize(tasks: Task[], parents: Int32Array | undefined) {
     const unvisited = tasks.findIndex(task => task.depth === -1);
     fail(`spec.tasks[${unvisited}].parentId`, 'CYCLIC_TASK_HIERARCHY');
   }
+  if (idsForDates) deriveParentDates(summaries, parents, idsForDates);
   const ordered = Object.freeze(summaries);
   return {summaries: ordered, rows: visibleRows ? Object.freeze(visibleRows) : ordered};
+}
+
+function deriveParentDates(summaries: readonly Task[], parents: Int32Array, ids: ReadonlyMap<string, number>): void {
+  const low = new Float64Array(summaries.length).fill(Infinity);
+  const high = new Float64Array(summaries.length).fill(-Infinity);
+  for (let i = summaries.length - 1; i >= 0; i--) {
+    const task = summaries[i]!, index = ids.get(task.id)!;
+    if (task.dateSource) {
+      if (!task.hasChildren) fail(`spec.tasks[${index}].summary`, 'GANTT_SUMMARY_WITHOUT_CHILDREN');
+      if (low[index] !== Infinity) {
+        const start = low[index]!, end = high[index]!;
+        if (!Number.isFinite(end - start)) fail(`spec.tasks[${index}].summary`, 'UNREPRESENTABLE_DURATION');
+        task.start = start;
+        task.end = end;
+        task.missing = false;
+      }
+    }
+    const parent = parents[index]!;
+    if (parent < summaries.length) {
+      low[parent] = Math.min(low[parent]!, low[index]!, task.missing ? Infinity : task.start!);
+      high[parent] = Math.max(high[parent]!, high[index]!, task.missing ? -Infinity : task.end ?? task.start!);
+    }
+    Object.freeze(task);
+  }
 }
 
 function hiddenTasks(schedule: PreparedSchedule): readonly PlanGanttTaskSummary[] {
@@ -215,28 +273,57 @@ function hiddenTasks(schedule: PreparedSchedule): readonly PlanGanttTaskSummary[
     task.visible ? Object.freeze({...task, visible: false}) : task));
 }
 
-type XY = Readonly<{x: number; y: number}>;
-type Anchors = Readonly<{start?: XY; finish?: XY}>;
+type ResourceRow = PlanGanttResource & {readonly tasks: PlanGanttTaskSummary[]};
+type ResourceLayout = Readonly<{rows: readonly ResourceRow[]; unassigned?: string}>;
 
-function routeDependency(from: XY, to: XY, direction: number, plot: Plot): readonly PlanCommand[] {
-  const clampX = (x: number) => Math.max(plot.x, Math.min(plot.x + plot.width, x));
-  const clampY = (y: number) => Math.max(plot.y, Math.min(plot.y + plot.height, y));
-  const approach = clampX(to.x - direction * 8);
-  const forward = direction * (to.x - from.x) >= 16;
-  const bend = forward ? from.x / 2 + to.x / 2 : clampX(from.x + direction * 8);
-  const middle = from.y / 2 + to.y / 2;
-  const elbows: XY[] = forward
-    ? [{x: bend, y: from.y}, {x: bend, y: to.y}]
-    : [{x: bend, y: from.y}, {x: bend, y: middle}, {x: approach, y: middle}, {x: approach, y: to.y}];
-  const tip = clampX(to.x - direction * 5);
-  return [{type: 'M', ...from}, ...elbows.map(p => ({type: 'L' as const, ...p})), {type: 'L', ...to},
-    {type: 'M', x: tip, y: clampY(to.y - 3)}, {type: 'L', ...to}, {type: 'L', x: tip, y: clampY(to.y + 3)}];
+function resourceLayout(input: unknown, schedule: PreparedSchedule, limit: number): ResourceLayout {
+  if (input === undefined && schedule.hasResources) fail('spec.resources', 'GANTT_RESOURCES_REQUIRED');
+  const data = input === undefined ? [] : taskArray(input, limit, 'spec.resources');
+  const resources = new Map<string, ResourceRow>();
+  for (const [index, item] of data.entries()) {
+    const path = `spec.resources[${index}]`;
+    const raw = record(item, ['id', 'label'], ['id', 'label'], path);
+    const id = text(raw.id, path + '.id', 256);
+    if (resources.has(id)) fail(path + '.id', 'DUPLICATE_ID');
+    resources.set(id, {id, label: text(raw.label, path + '.label', 256, true), tasks: []});
+  }
+  const rows = [...resources.values()];
+  const cached = schedule.resourceLayout;
+  if (cached?.rows.length === rows.length &&
+      rows.every((row, i) => row.id === cached.rows[i]!.id && row.label === cached.rows[i]!.label)) return cached;
+  let unassigned: string | undefined;
+  for (const task of schedule.tasks) {
+    if (task.resourceId === undefined) {
+      unassigned ??= task.id;
+      continue;
+    }
+    const entry = resources.get(task.resourceId);
+    if (!entry) fail('spec.tasks', 'UNKNOWN_GANTT_RESOURCE');
+    if (task.visible) entry.tasks.push(task);
+  }
+  const layout = {rows, ...(unassigned === undefined ? {} : {unassigned})};
+  schedule.resourceLayout = layout;
+  return layout;
+}
+
+type Anchors = Readonly<{start?: GanttAnchor; finish?: GanttAnchor}>;
+
+const transposePoint = ({x, y}: GanttAnchor): GanttAnchor => ({x: y, y: x});
+const transposeBox = ({x, y, width, height}: Readonly<{x: number; y: number; width: number; height: number}>) =>
+  ({x: y, y: x, width: height, height: width});
+
+function transposeCommand(command: PlanCommand): PlanCommand {
+  if (command.type === 'Z') return command;
+  const anchor = transposePoint(command);
+  if (command.type === 'Q') return {...command, ...anchor, cx: command.cy, cy: command.cx};
+  if (command.type === 'A') return {...command, ...anchor, sweep: command.sweep === 0 ? 1 : 0};
+  return {...command, ...anchor};
 }
 
 /** Plan explicit task dates, hierarchy visibility, milestones and finish-to-start links. */
 export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions, taskLimit: number): PlanGanttResult {
   try {
-    const spec = record(input, ['family', 'title', 'description', 'axes', 'tasks', 'color'], ['family', 'title', 'axes', 'tasks'], 'spec');
+    const spec = record(input, ['family', 'title', 'description', 'axes', 'tasks', 'resources', 'color'], ['family', 'title', 'axes', 'tasks'], 'spec');
     const axes = record(spec.axes, ['x'], ['x'], 'spec.axes');
     const axis = parseTemporalAxis(axes.x, 'spec.axes.x');
     const title = text(spec.title, 'spec.title', 512, true);
@@ -244,20 +331,31 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions, taskL
     const paint = spec.color === undefined ? defaultPalette('light', false).series[0]! : color(spec.color, 'spec.color');
     const {gantt, capacity: _capacity, ...temporal} = inputOptions;
     const options = temporalOptions(temporal, axis, SERIES_IDS);
-    const layout = record(gantt === undefined ? {} : gantt, ['firstRow', 'rowHeight'], [], 'options.gantt');
+    const layout = record(gantt === undefined ? {} : gantt, ['firstRow', 'rowHeight', 'groupBy', 'connectors', 'orientation'], [], 'options.gantt');
+    const connectors = layout.connectors === undefined ? undefined : ganttConnectorOptions(layout.connectors, 'options.gantt.connectors');
+    const vertical = layout.orientation !== undefined && choice(layout.orientation, ['horizontal', 'vertical'], 'options.gantt.orientation') === 'vertical';
     const rowHeight = layout.rowHeight === undefined ? 24 : number(layout.rowHeight, 'options.gantt.rowHeight', 16, 96);
     const requested = layout.firstRow === undefined ? 0 : number(layout.firstRow, 'options.gantt.firstRow', 0, 100000);
     if (!Number.isInteger(requested)) fail('options.gantt.firstRow', 'BAD_ROW_INDEX');
     const schedule = prepareSchedule(spec.tasks, axis, taskLimit);
+    const groupBy = layout.groupBy === undefined ? (spec.resources === undefined ? 'task' : 'resource') :
+      choice(layout.groupBy, ['task', 'resource'], 'options.gantt.groupBy');
+    const resources = spec.resources !== undefined || schedule.hasResources || groupBy === 'resource'
+      ? resourceLayout(spec.resources, schedule, taskLimit) : undefined;
+    if (groupBy === 'resource' && resources?.unassigned !== undefined)
+      fail('spec.tasks', 'GANTT_RESOURCE_ASSIGNMENT_REQUIRED');
+    const resourceRows = groupBy === 'resource' ? resources!.rows : undefined;
     const hidden = options.hidden.has(SERIES_ID);
     const ganttTasks = hidden ? hiddenTasks(schedule) : schedule.tasks;
     // Row-label space belongs to the host, outside the logical time plot.
-    const plot = {x: 8, y: 18, width: options.width - 20, height: options.height - 62};
-    const total = hidden ? 0 : schedule.rows.length;
+    const plot = {x: 8, y: 18, width: (vertical ? options.height : options.width) - 20,
+      height: (vertical ? options.width : options.height) - 62};
+    const total = hidden ? 0 : resourceRows?.length ?? schedule.rows.length;
     const count = gantt === undefined && total <= 256 ? total
       : Math.min(total, Math.max(1, Math.floor(plot.height / rowHeight)));
     const first = Math.min(requested, total - count);
-    const ganttRows = {first, count, total, rowHeight};
+    const ganttRows: PlanGanttRows = {first, count, total, rowHeight,
+      ...(resourceRows ? {groupBy: 'resource'} : {}), ...(vertical ? {orientation: 'vertical'} : {})};
     const projection = temporalProjection(axis, schedule.extent, [], false, plot, options);
     // Rows are already distinct and strictly ordered. Their centers are an
     // evenly spaced band scale with half a step of padding on each edge.
@@ -273,13 +371,10 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions, taskL
     const inside = (value: number) => value >= min && value <= max;
     const clipX = (x: number) => Math.max(plot.x, Math.min(plot.x + plot.width, x));
     const yLabels: {id: string; y: number; label: string}[] = [];
-    for (let row = 0; row < count; row++) {
-      const task = schedule.rows[first + row]!;
-      const y = plot.y + rowSpan * ((row + .5) / count);
-      yLabels.push({id: task.id, y, label: task.label});
-      if (task.missing) continue;
+    const projectTask = (task: PlanGanttTaskSummary, row: Readonly<{id: string; label: string}>, y: number): void => {
+      if (task.missing) return;
       const start = task.start!, end = task.milestone ? start : task.end!;
-      if (end < min || start > max) continue;
+      if (end < min || start > max) return;
       const x0 = projection.map(Math.max(min, start))!, x1 = projection.map(Math.min(max, end))!;
       const low = Math.min(x0, x1), high = Math.max(x0, x1), x = low / 2 + high / 2;
       const top = y - height / 2, bottom = y + height / 2;
@@ -309,28 +404,51 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions, taskL
       }
       const hit = hitRectangle(clipX(low - extent), top, clipX(high + extent), bottom, {...plot, y: y - bandWidth / 2, height: bandWidth});
       observations.push({id: {seriesId: SERIES_ID, pointId: task.id}, label: task.label, seriesName: title, value: end - start,
-        x, y, xValue: start, color: paint, gantt: task, hit,
-        interval: {type: axis.type, rowId: task.id, rowLabel: task.label, start, end, duration: end - start,
+        ...(vertical ? transposePoint({x, y}) : {x, y}), xValue: start, color: paint, gantt: task,
+        hit: vertical ? {type: 'polygon', vertices: hit.vertices.map(transposePoint)} : hit,
+        interval: {type: axis.type, rowId: row.id, rowLabel: row.label, start, end, duration: end - start,
           ...(task.completed === undefined ? {} : {completed: task.completed})}});
+    };
+    for (let row = 0; row < count; row++) {
+      const index = first + row;
+      const y = plot.y + rowSpan * ((row + .5) / count);
+      const resource = resourceRows?.[index];
+      const label = resource ?? schedule.rows[index]!;
+      yLabels.push({id: label.id, y, label: label.label});
+      if (resource) for (const task of resource.tasks) projectTask(task, resource, y);
+      else projectTask(schedule.rows[index]!, label, y);
     }
     const ganttDependencies: PlanGanttDependency[] = [];
     if (anchors) {
-      for (let row = 0; row < count; row++) {
-        const task = schedule.rows[first + row]!;
+      for (const {gantt: task} of observations) {
         const to = anchors.get(task.id)?.start;
         if (!to) continue;
+        const overrides = schedule.connectorOverrides.get(task.id);
         for (const fromId of task.dependencies) {
           const from = anchors.get(fromId)?.finish;
-          if (from) ganttDependencies.push({fromId, toId: task.id, commands: routeDependency(from, to, direction, plot)});
+          if (!from) continue;
+          const custom = overrides?.get(fromId);
+          const link = ganttDependency(fromId, task.id, from, to, direction, plot, custom ? {...connectors, ...custom} : connectors);
+          ganttDependencies.push(vertical ? {...link, commands: link.commands.map(transposeCommand)} : link);
         }
       }
     }
+    const viewport = projection.viewport;
     const result: PlanGanttFrame = {schema: 'nc-plan/1', family: 'gantt', title, description,
       unit: axis.type === 'time' ? 'ms' : axis.unit ?? '', width: options.width, height: options.height,
-      legend: [], series: count ? [{id: SERIES_ID, name: title, color: paint, commands, bars, nodeCommands}] : [],
-      observations, ganttTasks, ganttRows, ganttDependencies, labels: projection.labels, yLabels,
-      grid: yLabels.map(row => ({y: row.y, label: ''})), references: projection.references,
-      ...(projection.viewport === undefined ? {} : {viewport: projection.viewport})};
+      legend: [], series: count ? [{id: SERIES_ID, name: title, color: paint,
+        commands: vertical ? commands.map(transposeCommand) : commands,
+        bars: vertical ? bars.map(bar => ({...bar, ...transposeBox(bar)})) : bars,
+        nodeCommands: vertical ? nodeCommands.map(transposeCommand) : nodeCommands,
+      }] : [],
+      observations, ganttTasks, ganttRows, ganttDependencies,
+      labels: vertical ? yLabels.map(row => ({x: row.y, label: row.label})) : projection.labels,
+      ...(vertical ? {} : {yLabels}),
+      grid: vertical ? projection.labels.map(({x, ...tick}) => ({y: x, ...tick})) : yLabels.map(row => ({y: row.y, label: ''})),
+      references: vertical ? projection.references.map(reference => reference.status === 'visible' ? {
+        ...reference, line: {x1: reference.line.y1, x2: reference.line.y2, y1: reference.line.x1, y2: reference.line.x2},
+      } : reference) : projection.references,
+      ...(viewport === undefined ? {} : {viewport: vertical ? {...viewport, plot: transposeBox(plot)} : viewport})};
     return freezePlan({status: observations.length ? 'ok' : 'empty', frame: result});
   } catch (error) {
     return planningFailure(error);

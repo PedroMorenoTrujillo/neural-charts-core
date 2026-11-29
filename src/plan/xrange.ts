@@ -73,7 +73,7 @@ export function rectangleCommands(left: number, top: number, right: number, bott
   return [{type: 'M', x: left, y: top}, {type: 'L', x: right, y: top}, {type: 'L', x: right, y: bottom}, {type: 'L', x: left, y: bottom}, {type: 'Z'}];
 }
 
-export function hitRectangle(left: number, top: number, right: number, bottom: number, plot: Plot): PlanHitRegion {
+export function hitRectangle(left: number, top: number, right: number, bottom: number, plot: Plot): Extract<PlanHitRegion, {type: 'polygon'}> {
   const cx = left / 2 + right / 2, cy = top / 2 + bottom / 2;
   const halfWidth = Math.max(12, (right - left) / 2), halfHeight = Math.max(12, (bottom - top) / 2);
   return {type: 'polygon', vertices: [
