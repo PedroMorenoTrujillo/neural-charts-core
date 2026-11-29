@@ -43,6 +43,47 @@ it('collapses descendants without moving the time scale or creating links to hid
   expect(frame.labels).toEqual(planned().labels);
 });
 
+it('reuses immutable visibility snapshots without changing the expanded schedule', () => {
+  const schedule = {...source, tasks: Object.freeze(Array.from({length: 24}, (_, index) =>
+    Object.freeze({id: 'task-' + index, label: 'Task ' + index, start: 0, end: 10})))};
+  const original = planned(schedule);
+  const first = planChart(schedule, {...options, hiddenSeriesIds: ['tasks']});
+  const next = planChart(schedule, {...options, width: 800, hiddenSeriesIds: ['tasks']});
+  if (first.status !== 'empty' || next.status !== 'empty') throw Error('Expected an empty plan');
+  expect(first.frame.ganttTasks).toBe(next.frame.ganttTasks);
+  expect(first.frame.ganttTasks?.every(task => Object.isFrozen(task) && !task.visible)).toBe(true);
+  expect(Object.isFrozen(first.frame.ganttTasks)).toBe(true);
+  expect(planned(schedule).ganttTasks).toBe(original.ganttTasks);
+  expect(original.ganttTasks?.every(task => task.visible)).toBe(true);
+});
+
+it('isolates mutable schedules and refuses to evaluate task or dependency accessors', () => {
+  const predecessor = ['start'];
+  const schedule = {...source, tasks: [
+    {id: 'start', label: 'Start', start: 0, end: 1},
+    {id: 'finish', label: 'Finish', start: 1, end: 2, dependencies: predecessor},
+  ]};
+  const before = planned(schedule);
+  schedule.tasks[1]!.label = 'Updated';
+  predecessor.length = 0;
+  const after = planned(schedule);
+  expect(before.ganttTasks?.[1]).toMatchObject({label: 'Finish', dependencies: ['start']});
+  expect(after.ganttTasks?.[1]).toMatchObject({label: 'Updated', dependencies: []});
+  expect(before.ganttDependencies).toHaveLength(1);
+  expect(after.ganttDependencies).toHaveLength(0);
+
+  let accesses = 0;
+  const taskGetter = {id: 'task', label: 'Task', end: 1, get start() { accesses++; return 0; }};
+  const listGetter = Object.defineProperty(['task'], '0', {enumerable: true, get() { accesses++; return 'task'; }});
+  const dependencyGetter = {id: 'task', label: 'Task', start: 0, end: 1, dependencies: listGetter};
+  for (const task of [taskGetter, dependencyGetter]) {
+    expect(planChart({...source, tasks: [task]}, options)).toMatchObject({
+      status: 'invalid', diagnostic: {reason: 'ACCESSOR'},
+    });
+  }
+  expect(accesses).toBe(0);
+});
+
 it('rejects ambiguous task IDs, unknown links and cyclic dependencies or ancestry', () => {
   const task = (id: string, extra: Partial<PlanGanttTask> = {}): PlanGanttTask => ({id, label: id, start: 1, end: 2, ...extra}) as PlanGanttTask;
   const bad: readonly [readonly PlanGanttTask[], string][] = [

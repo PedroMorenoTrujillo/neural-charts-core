@@ -114,7 +114,7 @@ export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
     if(spec.family==='bullet')return planBullet(spec,ownedOptions);
     if(spec.family==='variwide')return planVariwide(spec,ownedOptions);
     if(spec.family==='xrange')return planXRange(spec,ownedOptions);
-    if(spec.family==='gantt')return planGantt(spec,ownedOptions);
+    if(spec.family==='gantt')return planGantt(spec,ownedOptions,capacity.points);
     if(spec.family==='timeline')return planTimeline(spec,ownedOptions);
     if(spec.family==='sankey')return planSankey(spec,ownedOptions);
     if(ownedOptions.viewport!==undefined&&!['vector','windbarb','networkgraph','packedbubble','treegraph','organization','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','areaspline','pareto','waterfall','mixed','line','area','spline','scatter','column','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_VIEWPORT','options.viewport');
