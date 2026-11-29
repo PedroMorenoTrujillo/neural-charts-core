@@ -46,7 +46,7 @@ export type {PlanNetworkgraphSpec,PlanPackedBubbleSpec,PlanPackedBubbleSeries,Pl
 
 export type {PlanTemporalAxis} from './public/temporal-plan-types.js';
 export type {PlanXRangeSpec,PlanXRangeRow,PlanXRangeSeries,PlanXRangePoint,PlanXRangeFrame,PlanXRangeObservation,PlanXRangeResult,PlanIntervalValue,PlanIntervalSummary} from './public/xrange-plan-types.js';
-export type {PlanGanttSpec,PlanGanttTask,PlanGanttTaskSummary,PlanGanttDependency,PlanGanttFrame,PlanGanttResult} from './public/gantt-plan-types.js';
+export type {PlanGanttSpec,PlanGanttTask,PlanGanttTaskSummary,PlanGanttDependency,PlanGanttFrame,PlanGanttResult,PlanGanttOptions,PlanGanttRows} from './public/gantt-plan-types.js';
 export type {PlanTimelineSpec,PlanTimelineSeries,PlanTimelinePoint,PlanTimelineFrame,PlanTimelineObservation,PlanTimelineResult,PlanTimelineEvent,PlanTimelineSummary} from './public/timeline-plan-types.js';
 
 export type {PlanBulletPoint,PlanBulletSeries,PlanBulletBand,PlanBulletSpec,PlanBulletValue,PlanBulletSummary,PlanBulletBandGeometry,PlanBulletTargetGeometry,PlanBulletObservation,PlanBulletFrame,PlanBulletResult} from './public/bullet-plan-types.js';

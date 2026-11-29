@@ -6,14 +6,15 @@ import type {PlanGanttDependency, PlanGanttFrame, PlanGanttResult, PlanGanttSpec
 import type {PlanBar, PlanCommand, PlanOptions} from '../public/plan-types.js';
 import type {PlanTemporalAxis} from '../public/temporal-plan-types.js';
 import {planningFailure} from './diagnostics.js';
-import {freezePlan} from './input.js';
+import {freezePlan, isReusablePlanArray} from './input.js';
+import {planCapacity} from './capacity.js';
 import {optionalBoolean, parseTemporalAxis, temporalOptions, temporalProjection, temporalValue} from './temporal-axis.js';
 import {hitRectangle, rectangleCommands} from './xrange.js';
 
-const MAX_TASKS = 256;
-const MAX_DEPENDENCIES = 2048;
+const MAX_DEPENDENCIES_PER_TASK = 64;
 const SERIES_ID = 'tasks';
 const SERIES_IDS = new Set([SERIES_ID]);
+const preparedSchedules = new WeakMap<object, Map<PlanTemporalAxis['type'], PreparedSchedule>>();
 
 interface Task {
   readonly id: string;
@@ -28,10 +29,24 @@ interface Task {
   readonly path: string;
 }
 
-function validateTasks(input: unknown, axis: PlanTemporalAxis): readonly Task[] {
+interface PreparedSchedule {
+  readonly tasks: readonly PlanGanttTaskSummary[];
+  readonly rows: readonly PlanGanttTaskSummary[];
+  readonly extent: readonly number[];
+  readonly dependencyCount: number;
+}
+
+function prepareSchedule(input: unknown, axis: PlanTemporalAxis, limit: number): PreparedSchedule {
+  const cached = Array.isArray(input) ? preparedSchedules.get(input)?.get(axis.type) : undefined;
+  if (cached) {
+    if (cached.tasks.length > limit || cached.dependencyCount > limit * 4) fail('spec.tasks', 'RESOURCE_LIMIT');
+    return cached;
+  }
+  const source = array(input, limit, 'spec.tasks');
   const known = new Map<string, Task>();
+  let min = Infinity, max = -Infinity;
   let dependencyCount = 0;
-  for (const [index, item] of array(input, MAX_TASKS, 'spec.tasks').entries()) {
+  for (const [index, item] of source.entries()) {
     const path = `spec.tasks[${index}]`;
     const raw = record(item, ['id', 'label', 'parentId', 'collapsed', 'dependencies', 'start', 'end', 'completed', 'milestone'], ['id', 'label', 'start'], path);
     const id = text(raw.id, path + '.id', 256);
@@ -44,11 +59,16 @@ function validateTasks(input: unknown, axis: PlanTemporalAxis): readonly Task[] 
       if (end < start) fail(path + '.end', 'REVERSED_INTERVAL');
       if (!Number.isFinite(end - start)) fail(path, 'UNREPRESENTABLE_DURATION');
     }
-    const dependencies = array(raw.dependencies === undefined ? [] : raw.dependencies, MAX_TASKS, path + '.dependencies')
-      .map((value, index) => text(value, `${path}.dependencies[${index}]`, 256));
+    if (start !== null && (milestone || end !== null)) {
+      min = Math.min(min, start);
+      max = Math.max(max, end ?? start);
+    }
+    const dependencies = raw.dependencies === undefined ? [] :
+      array(raw.dependencies, MAX_DEPENDENCIES_PER_TASK, path + '.dependencies')
+        .map((value, index) => text(value, `${path}.dependencies[${index}]`, 256));
     dependencyCount += dependencies.length;
-    if (dependencyCount > MAX_DEPENDENCIES) fail(path + '.dependencies', 'RESOURCE_LIMIT');
-    if (new Set(dependencies).size !== dependencies.length) fail(path + '.dependencies', 'DUPLICATE_ID');
+    if (dependencyCount > limit * 4) fail(path + '.dependencies', 'RESOURCE_LIMIT');
+    if (dependencies.length > 1 && new Set(dependencies).size !== dependencies.length) fail(path + '.dependencies', 'DUPLICATE_ID');
     const completed = raw.completed === undefined || raw.completed === null ? raw.completed : number(raw.completed, path + '.completed', 0, 1);
     known.set(id, {id, path, label: text(raw.label, path + '.label', 256, true), milestone, start, end, dependencies,
       collapsed: optionalBoolean(raw.collapsed, path + '.collapsed') ?? false,
@@ -61,46 +81,70 @@ function validateTasks(input: unknown, axis: PlanTemporalAxis): readonly Task[] 
       if (!known.has(predecessor)) fail(`${task.path}.dependencies[${index}]`, 'UNKNOWN_TASK');
     }
   }
-  checkAcyclic(known, task => task.parentId === undefined ? [] : [task.parentId], 'parentId', 'CYCLIC_TASK_HIERARCHY');
-  checkAcyclic(known, task => task.dependencies, 'dependencies', 'CYCLIC_TASK_DEPENDENCIES');
-  return [...known.values()];
-}
-
-function checkAcyclic(tasks: ReadonlyMap<string, Task>, links: (task: Task) => readonly string[], field: string, reason: string): void {
-  const active = new Set<string>(), finished = new Set<string>();
-  function visit(task: Task): void {
-    if (finished.has(task.id)) return;
-    if (active.has(task.id)) fail(task.path + '.' + field, reason);
-    active.add(task.id);
-    for (const id of links(task)) visit(tasks.get(id)!);
-    active.delete(task.id);
-    finished.add(task.id);
+  if (dependencyCount) checkDependencies(known);
+  const {tasks, rows} = summarize(known);
+  const schedule = freezePlan({tasks, rows, extent: min === Infinity ? [] : [min, max], dependencyCount});
+  if (isReusablePlanArray(source)) {
+    const modes = preparedSchedules.get(source) ?? new Map();
+    modes.set(axis.type, schedule);
+    preparedSchedules.set(source, modes);
   }
-  for (const task of tasks.values()) visit(task);
+  return schedule;
 }
 
-function summarize(tasks: readonly Task[], hidden: boolean): readonly PlanGanttTaskSummary[] {
+function checkDependencies(tasks: ReadonlyMap<string, Task>): void {
+  const state = new Map<string, 1 | 2>();
+  const stack: {task: Task; next: number}[] = [];
+  for (const task of tasks.values()) {
+    if (state.has(task.id)) continue;
+    state.set(task.id, 1);
+    stack.push({task, next: 0});
+    while (stack.length) {
+      const current = stack.at(-1)!;
+      const predecessor = current.task.dependencies[current.next++];
+      if (predecessor === undefined) {
+        state.set(current.task.id, 2);
+        stack.pop();
+      } else if (state.get(predecessor) === 1) {
+        fail(current.task.path + '.dependencies', 'CYCLIC_TASK_DEPENDENCIES');
+      } else if (!state.has(predecessor)) {
+        state.set(predecessor, 1);
+        stack.push({task: tasks.get(predecessor)!, next: 0});
+      }
+    }
+  }
+}
+
+function summarize(tasks: ReadonlyMap<string, Task>) {
   const children = new Map<string | undefined, Task[]>();
-  for (const task of tasks) {
+  for (const task of tasks.values()) {
     let group = children.get(task.parentId);
     if (group === undefined) children.set(task.parentId, group = []);
     group.push(task);
   }
-  const result: PlanGanttTaskSummary[] = [];
-  function append(parentId: string | undefined, depth: number, visible: boolean): void {
-    for (const task of children.get(parentId) ?? []) {
-      const hasChildren = children.has(task.id);
-      const collapsed = hasChildren && task.collapsed;
-      result.push({id: task.id, label: task.label, depth, hasChildren, collapsed, visible,
-        milestone: task.milestone, start: task.start, end: task.end, dependencies: task.dependencies,
-        missing: task.start === null || (!task.milestone && task.end === null),
-        ...(parentId === undefined ? {} : {parentId}),
-        ...(task.completed === undefined ? {} : {completed: task.completed})});
-      if (hasChildren) append(task.id, depth + 1, visible && !collapsed);
+  const summaries: PlanGanttTaskSummary[] = [], rows: PlanGanttTaskSummary[] = [];
+  const stack = [{group: children.get(undefined) ?? [], index: 0, visible: true}];
+  while (stack.length) {
+    const level = stack.at(-1)!;
+    const task = level.group[level.index++];
+    if (!task) { stack.pop(); continue; }
+    const descendants = children.get(task.id), collapsed = !!descendants && task.collapsed;
+    const summary = {id: task.id, label: task.label, depth: stack.length - 1, hasChildren: !!descendants,
+      collapsed, visible: level.visible, milestone: task.milestone, start: task.start, end: task.end,
+      dependencies: task.dependencies, missing: task.start === null || (!task.milestone && task.end === null),
+      ...(task.parentId === undefined ? {} : {parentId: task.parentId}),
+      ...(task.completed === undefined ? {} : {completed: task.completed})};
+    summaries.push(summary);
+    if (level.visible) rows.push(summary);
+    if (descendants) stack.push({group: descendants, index: 0, visible: level.visible && !collapsed});
+  }
+  if (summaries.length !== tasks.size) {
+    const reached = new Set(summaries.map(task => task.id));
+    for (const task of tasks.values()) {
+      if (!reached.has(task.id)) fail(task.path + '.parentId', 'CYCLIC_TASK_HIERARCHY');
     }
   }
-  append(undefined, 0, !hidden);
-  return result;
+  return {tasks: summaries, rows};
 }
 
 type XY = Readonly<{x: number; y: number}>;
@@ -130,14 +174,24 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions): Plan
     const title = text(spec.title, 'spec.title', 512, true);
     const description = spec.description === undefined ? '' : text(spec.description, 'spec.description', 2048, true);
     const paint = spec.color === undefined ? defaultPalette('light', false).series[0]! : color(spec.color, 'spec.color');
-    const options = temporalOptions(inputOptions, axis, SERIES_IDS);
-    const ganttTasks = summarize(validateTasks(spec.tasks, axis), options.hidden.has(SERIES_ID));
-    const rows = ganttTasks.filter(task => task.visible);
-    // Preserve the time scale when a task group is collapsed.
-    const values = ganttTasks.flatMap(task => task.missing ? [] : task.end === null ? [task.start!] : [task.start!, task.end]);
+    const {gantt, capacity, ...temporal} = inputOptions;
+    const options = temporalOptions(temporal, axis, SERIES_IDS);
+    const layout = record(gantt === undefined ? {} : gantt, ['firstRow', 'rowHeight'], [], 'options.gantt');
+    const rowHeight = layout.rowHeight === undefined ? 24 : number(layout.rowHeight, 'options.gantt.rowHeight', 16, 96);
+    const requested = layout.firstRow === undefined ? 0 : number(layout.firstRow, 'options.gantt.firstRow', 0, 100000);
+    if (!Number.isInteger(requested)) fail('options.gantt.firstRow', 'BAD_ROW_INDEX');
+    const schedule = prepareSchedule(spec.tasks, axis, planCapacity(capacity).points);
+    const hidden = options.hidden.has(SERIES_ID);
+    const ganttTasks = hidden ? schedule.tasks.map(task => ({...task, visible: false})) : schedule.tasks;
     // Row-label space belongs to the host, outside the logical time plot.
     const plot = {x: 8, y: 18, width: options.width - 20, height: options.height - 62};
-    const projection = temporalProjection(axis, values, rows, false, plot, options);
+    const total = hidden ? 0 : schedule.rows.length;
+    const count = gantt === undefined && total <= 256 ? total
+      : Math.min(total, Math.max(1, Math.floor(plot.height / rowHeight)));
+    const first = Math.min(requested, total - count);
+    const rows = schedule.rows.slice(first, first + count);
+    const ganttRows = {first, count, total, rowHeight};
+    const projection = temporalProjection(axis, schedule.extent, [], false, plot, options);
     const category = createCategoryFrame(rows.map(row => row.id), [plot.y, plot.y + plot.height], .5);
     if (category.status === 'invalid') fail(category.diagnostic.path, category.diagnostic.reason, category.diagnostic.code);
     const bands = createBandScale(category.value, .16);
@@ -202,7 +256,7 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions): Plan
     const result: PlanGanttFrame = {schema: 'nc-plan/1', family: 'gantt', title, description,
       unit: axis.type === 'time' ? 'ms' : axis.unit ?? '', width: options.width, height: options.height,
       legend: [], series: rows.length ? [{id: SERIES_ID, name: title, color: paint, commands, bars, nodeCommands}] : [],
-      observations, ganttTasks, ganttDependencies, labels: projection.labels, yLabels,
+      observations, ganttTasks, ganttRows, ganttDependencies, labels: projection.labels, yLabels,
       grid: yLabels.map(row => ({y: row.y, label: ''})), references: projection.references,
       ...(projection.viewport === undefined ? {} : {viewport: projection.viewport})};
     return freezePlan({status: observations.length ? 'ok' : 'empty', frame: result});

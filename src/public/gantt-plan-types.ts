@@ -50,6 +50,19 @@ export interface PlanGanttDependency {
   readonly commands: readonly PlanCommand[];
 }
 
+/** Vertical row selection. The renderer supplies the first visible row when scrolling. */
+export interface PlanGanttOptions {
+  readonly rowHeight?: number;
+  readonly firstRow?: number;
+}
+
+export interface PlanGanttRows {
+  readonly first: number;
+  readonly count: number;
+  readonly total: number;
+  readonly rowHeight: number;
+}
+
 export interface PlanGanttFrame extends Omit<PlanFrame, 'family' | 'ganttTasks' | 'ganttDependencies' | 'observations'> {
   readonly family: 'gantt';
   readonly ganttTasks: readonly PlanGanttTaskSummary[];

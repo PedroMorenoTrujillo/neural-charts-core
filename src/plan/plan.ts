@@ -80,7 +80,7 @@ const isFinancialSpec=(value:PlanSpec):value is PlanFinancialSpec=>!!value&&type
 export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
   try{
     const ownedOptions=ownPlanInput(options) as PlanOptions;
-    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(key=>!['width','height','hiddenSeriesIds','stacking','stackGroups','viewport','references','referenceBands','scales','hierarchy','wordcloudText','circular','capacity'].includes(key)))return invalidPlan('UNKNOWN_OPTION','options');
+    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(key=>!['width','height','hiddenSeriesIds','stacking','stackGroups','viewport','references','referenceBands','scales','hierarchy','wordcloudText','circular','capacity','gantt'].includes(key)))return invalidPlan('UNKNOWN_OPTION','options');
     const {width,height}=ownedOptions,hidden=ownedOptions.hiddenSeriesIds??[];
     if(!Number.isFinite(width)||!Number.isFinite(height)||width<64||height<64||width>10000||height>10000)return invalidPlan('BAD_VIEWPORT','options');
     const capacity=planCapacity(ownedOptions.capacity),spec=ownPlanInput(value,capacity) as PlanSpec;
@@ -88,6 +88,7 @@ export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
     if(isFinancialSpec(spec))return planFinancialChart(spec,ownedOptions);
     if(!spec||typeof spec!=='object'||!['regression','fan','violin','flame','dendrogram','parallel','windrose','radialbar','heatmap','venn','contour','tilemap','pictorial','wordcloud','dependencywheel','arcdiagram','chord','bullet','variwide','xrange','gantt','timeline','sankey','vector','windbarb','networkgraph','packedbubble','sunburst','treegraph','organization','variablepie','item','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','histogram','bellcurve','areaspline','funnel','pyramid','pareto','radar','polar','waterfall','treemap','mixed','line','area','spline','scatter','column','pie','donut','gauge','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_FAMILY','family');
     if(ownedOptions.hierarchy!==undefined&&spec.family!=='treegraph'&&spec.family!=='organization')return invalidPlan('UNSUPPORTED_HIERARCHY_LAYOUT','options.hierarchy');
+    if(ownedOptions.gantt!==undefined&&spec.family!=='gantt')return invalidPlan('UNSUPPORTED_GANTT_LAYOUT','options.gantt');
     if(ownedOptions.scales!==undefined)return planLogarithmic(spec,ownedOptions);
     const checkedBands=validatePlanReferenceBands(ownedOptions.referenceBands,spec);if(checkedBands.status==='invalid')return checkedBands;
     if(ownedOptions.stacking!==undefined&&(!['column','area','areaspline','mixed','pictorial'].includes(spec.family)||!['sum','percent'].includes(ownedOptions.stacking)))return invalidPlan('BAD_STACK_MODE','options.stacking');

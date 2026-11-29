@@ -140,6 +140,7 @@ export interface PlanOptions {
   /** Explicit opt-in resource budget. Existing default limits are preserved. */
   readonly capacity?:Readonly<{points?:number;categories?:number}>;
   readonly hierarchy?:import('./hierarchy-layout-plan-types.js').PlanHierarchyLayoutOptions;
+  readonly gantt?:import('./gantt-plan-types.js').PlanGanttOptions;
   readonly scales?:import('./log-plan-types.js').PlanScales;
   readonly circular?:import('./circular-plan-types.js').PlanCircularOptions;
   /** Original column series partition; requires sum/percent stacking. */
@@ -273,6 +274,7 @@ export interface PlanFrame {
   readonly variwideLayout?:Readonly<{status:'ready'|'no-positive-width';incomplete:boolean}>;
   readonly intervals?:readonly PlanIntervalSummary[];
   readonly ganttTasks?:readonly PlanGanttTaskSummary[];
+  readonly ganttRows?:import('./gantt-plan-types.js').PlanGanttRows;
   readonly ganttDependencies?:readonly PlanGanttDependency[];
   readonly events?:readonly PlanTimelineSummary[];
   readonly distribution?:PlanDistributionSummary;

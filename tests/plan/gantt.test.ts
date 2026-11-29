@@ -108,3 +108,66 @@ it('hit-tests the original task and milestone in a dense schedule', () => {
   }
   expect(hit?.query(-10, -10)).toBeUndefined();
 });
+
+it('projects 100,000 tasks and dependencies without recursing or building offscreen geometry', () => {
+  const count = 100_000;
+  const chain: readonly PlanGanttTask[] = Object.freeze(Array.from({length: count}, (_, i) => Object.freeze({
+    id: String(i), label: 'T' + i, start: i, end: i + 1,
+    // Both chains run forward in the input, exercising the deepest dependency traversal.
+    ...(i + 1 === count ? {} : {parentId: String(i + 1), dependencies: Object.freeze([String(i + 1)])}),
+  })));
+  const schedule = {...source, tasks: chain};
+  const settings = {...options, capacity: {points: count}, gantt: {rowHeight: 24}};
+  const head = planChart(schedule, settings);
+  const tail = planChart(schedule, {...settings, gantt: {...settings.gantt, firstRow: count}});
+  if (head.status === 'invalid' || tail.status === 'invalid') throw Error(JSON.stringify({head: head.status === 'invalid' && head.diagnostic, tail: tail.status === 'invalid' && tail.diagnostic}));
+  expect(head.frame.ganttRows).toEqual({first: 0, count: 11, total: count, rowHeight: 24});
+  expect(tail.frame.ganttRows?.first).toBe(count - 11);
+  expect(head.frame.ganttTasks).toBe(tail.frame.ganttTasks);
+  expect(head.frame.ganttTasks?.at(-1)).toMatchObject({id: '0', depth: count - 1});
+  expect(head.frame.observations.map(point => point.id.pointId)).toEqual(Array.from({length: 11}, (_, i) => String(count - i - 1)));
+  expect(tail.frame.observations.at(-1)?.id.pointId).toBe('0');
+  expect(tail.frame.ganttDependencies).toHaveLength(10);
+  expect(tail.frame.labels).toEqual(head.frame.labels);
+  expect(tail.frame.viewport?.bounds).toEqual(head.frame.viewport?.bounds);
+  expect(planChart(schedule, {...settings, capacity: {points: 1000}}).status).toBe('invalid');
+}, 20_000);
+
+it('finds cyclic ancestry and dependencies in separate deep graphs', () => {
+  const length = 12_000;
+  for (const [field, reason] of [['parentId', 'CYCLIC_TASK_HIERARCHY'], ['dependencies', 'CYCLIC_TASK_DEPENDENCIES']] as const) {
+    const cycle = Array.from({length}, (_, index): PlanGanttTask => {
+      const next = String((index + 1) % length);
+      return {id: String(index), label: '', start: 0, end: 1, ...(field === 'parentId' ? {parentId: next} : {dependencies: [next]})};
+    });
+    expect(planChart({...source, tasks: cycle}, {...options, capacity: {points: length}})).toMatchObject({
+      status: 'invalid', diagnostic: {reason},
+    });
+  }
+});
+
+it('preserves interval and progress geometry across reversed and fractional windows', () => {
+  const tasks: PlanGanttTask[] = [];
+  for (let i = 0; i < 84; i++) {
+    const start = i / 2 - 20, end = start + 12 + i % 5;
+    tasks.push({id: String(i), label: '', start, end, completed: (i % 11) / 10});
+  }
+  for (const reversed of [false, true]) for (const firstRow of [0, 9, 31, 78]) for (const [min, max] of [[-19.5, -5], [-6, 20.25], [2.2, 12.8]] as const) {
+    const result = planChart({...source, axes: {x: {type: 'linear', reversed}}, tasks}, {
+      ...options, gantt: {firstRow, rowHeight: 24}, viewport: {axes: 'x', value: {x: [min, max]}},
+    });
+    if (result.status === 'invalid') throw Error(JSON.stringify(result.diagnostic));
+    const frame = result.frame, plot = frame.viewport!.plot!, window = frame.ganttRows!;
+    const visible = tasks.slice(window.first, window.first + window.count)
+      .filter(task => task.end! >= min && task.start! <= max);
+    expect(frame.observations.map(point => point.id.pointId)).toEqual(visible.map(task => task.id));
+    for (const task of visible) {
+      const end = Math.min(max, task.start! + (task.end! - task.start!) * task.completed!);
+      const start = Math.max(task.start!, min);
+      const bar = frame.series[0]?.bars?.find(point => point.pointId === task.id);
+      const expectedWidth = task.completed! > 0 ? Math.max(0, end - start) * plot.width / (max - min) : 0;
+      expect(bar?.width ?? 0).toBeCloseTo(expectedWidth, 8);
+      if (bar) expect(bar.x).toBeCloseTo(plot.x + plot.width * (reversed ? (max - end) : (start - min)) / (max - min), 8);
+    }
+  }
+});
