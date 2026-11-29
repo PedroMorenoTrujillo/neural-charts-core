@@ -135,8 +135,8 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions): Plan
     const rows = ganttTasks.filter(task => task.visible);
     // Preserve the time scale when a task group is collapsed.
     const values = ganttTasks.flatMap(task => task.missing ? [] : task.end === null ? [task.start!] : [task.start!, task.end]);
-    const left = Math.min(200, options.width * .36);
-    const plot = {x: left, y: 18, width: Math.max(1, options.width - left - 12), height: Math.max(1, options.height - 62)};
+    // Row-label space belongs to the host, outside the logical time plot.
+    const plot = {x: 8, y: 18, width: options.width - 20, height: options.height - 62};
     const projection = temporalProjection(axis, values, rows, false, plot, options);
     const category = createCategoryFrame(rows.map(row => row.id), [plot.y, plot.y + plot.height], .5);
     if (category.status === 'invalid') fail(category.diagnostic.path, category.diagnostic.reason, category.diagnostic.code);

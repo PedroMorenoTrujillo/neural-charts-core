@@ -84,3 +84,12 @@ it('supports UTC timestamps, reversed axes and hidden series without fabricating
     status: 'empty', frame: {observations: [], ganttDependencies: [], ganttTasks: [{visible: false}, {visible: false}]},
   });
 });
+
+it('uses the available time plot at narrow widths', () => {
+  const result = planChart(source, {...options, width: 144});
+  if (result.status === 'invalid') throw Error(JSON.stringify(result.diagnostic));
+  const plot = result.frame.viewport!.plot!;
+  expect(plot.width / result.frame.width).toBeGreaterThan(.8);
+  expect(result.frame.series[0]?.bars?.[0]?.x).toBe(plot.x);
+  expect(result.frame.ganttDependencies).toHaveLength(2);
+});
