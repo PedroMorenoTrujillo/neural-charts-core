@@ -184,8 +184,9 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions): Plan
         ...(inside(start) ? {start: {x: clipX(x0 - extent * direction), y}} : {}),
         ...(inside(end) ? {finish: {x: clipX(x1 + extent * direction), y}} : {}),
       });
+      const hit = hitRectangle(clipX(low - extent), top, clipX(high + extent), bottom, {...plot, y: band.start, height: band.width});
       observations.push({id: {seriesId: SERIES_ID, pointId: task.id}, label: task.label, seriesName: title, value: end - start,
-        x, y, xValue: start, color: paint, gantt: task, hit: hitRectangle(clipX(low - extent), top, clipX(high + extent), bottom, plot),
+        x, y, xValue: start, color: paint, gantt: task, hit,
         interval: {type: axis.type, rowId: task.id, rowLabel: task.label, start, end, duration: end - start,
           ...(task.completed === undefined ? {} : {completed: task.completed})}});
     }

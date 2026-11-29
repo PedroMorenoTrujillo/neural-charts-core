@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest';
-import {planChart, transformPlanViewport, type PlanGanttSpec, type PlanGanttTask} from '../../src/plan.js';
+import {planChart, preparePlanRegionHit, transformPlanViewport, type PlanGanttSpec, type PlanGanttTask} from '../../src/plan.js';
 
 const options = {width: 640, height: 330, viewport: {axes: 'x'}} as const;
 const tasks = [
@@ -92,4 +92,19 @@ it('uses the available time plot at narrow widths', () => {
   expect(plot.width / result.frame.width).toBeGreaterThan(.8);
   expect(result.frame.series[0]?.bars?.[0]?.x).toBe(plot.x);
   expect(result.frame.ganttDependencies).toHaveLength(2);
+});
+
+it('hit-tests the original task and milestone in a dense schedule', () => {
+  const dense = Array.from({length: 24}, (_, index): PlanGanttTask => ({
+    id: 'task-' + index, label: 'Task ' + index, start: 0, end: 10,
+  }));
+  dense.push({id: 'launch', label: 'Launch', milestone: true, start: 10});
+  const result = planChart({...source, tasks: dense}, {...options, height: 180});
+  if (result.status === 'invalid') throw Error(JSON.stringify(result.diagnostic));
+  const hit = preparePlanRegionHit(result.frame);
+  expect(result.frame.observations).toHaveLength(25);
+  for (const point of result.frame.observations) {
+    expect(hit?.query(point.x, point.y)?.id).toEqual(point.id);
+  }
+  expect(hit?.query(-10, -10)).toBeUndefined();
 });
