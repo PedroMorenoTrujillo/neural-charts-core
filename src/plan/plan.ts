@@ -21,6 +21,7 @@ import {planChord} from './chord.js';
 import {planBullet} from './bullet.js';
 import {planVariwide} from './variwide.js';
 import {planXRange} from './xrange.js';
+import {planGantt} from './gantt.js';
 import {planTimeline} from './timeline.js';
 import {planDirectional} from './directional.js';
 import {planFunnel} from './funnel.js';
@@ -85,7 +86,7 @@ export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
     const capacity=planCapacity(ownedOptions.capacity),spec=ownPlanInput(value,capacity) as PlanSpec;
     if(!Array.isArray(hidden)||hidden.length>planSeriesLimit(spec?.family,ownedOptions.stacking)||hidden.some(id=>typeof id!=='string'||!id||id.length>256)||new Set(hidden).size!==hidden.length)return invalidPlan('BAD_VISIBILITY','options.hiddenSeriesIds');
     if(isFinancialSpec(spec))return planFinancialChart(spec,ownedOptions);
-    if(!spec||typeof spec!=='object'||!['regression','fan','violin','flame','dendrogram','parallel','windrose','radialbar','heatmap','venn','contour','tilemap','pictorial','wordcloud','dependencywheel','arcdiagram','chord','bullet','variwide','xrange','timeline','sankey','vector','windbarb','networkgraph','packedbubble','sunburst','treegraph','organization','variablepie','item','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','histogram','bellcurve','areaspline','funnel','pyramid','pareto','radar','polar','waterfall','treemap','mixed','line','area','spline','scatter','column','pie','donut','gauge','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_FAMILY','family');
+    if(!spec||typeof spec!=='object'||!['regression','fan','violin','flame','dendrogram','parallel','windrose','radialbar','heatmap','venn','contour','tilemap','pictorial','wordcloud','dependencywheel','arcdiagram','chord','bullet','variwide','xrange','gantt','timeline','sankey','vector','windbarb','networkgraph','packedbubble','sunburst','treegraph','organization','variablepie','item','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','histogram','bellcurve','areaspline','funnel','pyramid','pareto','radar','polar','waterfall','treemap','mixed','line','area','spline','scatter','column','pie','donut','gauge','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_FAMILY','family');
     if(ownedOptions.hierarchy!==undefined&&spec.family!=='treegraph'&&spec.family!=='organization')return invalidPlan('UNSUPPORTED_HIERARCHY_LAYOUT','options.hierarchy');
     if(ownedOptions.scales!==undefined)return planLogarithmic(spec,ownedOptions);
     const checkedBands=validatePlanReferenceBands(ownedOptions.referenceBands,spec);if(checkedBands.status==='invalid')return checkedBands;
@@ -112,6 +113,7 @@ export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
     if(spec.family==='bullet')return planBullet(spec,ownedOptions);
     if(spec.family==='variwide')return planVariwide(spec,ownedOptions);
     if(spec.family==='xrange')return planXRange(spec,ownedOptions);
+    if(spec.family==='gantt')return planGantt(spec,ownedOptions);
     if(spec.family==='timeline')return planTimeline(spec,ownedOptions);
     if(spec.family==='sankey')return planSankey(spec,ownedOptions);
     if(ownedOptions.viewport!==undefined&&!['vector','windbarb','networkgraph','packedbubble','treegraph','organization','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','areaspline','pareto','waterfall','mixed','line','area','spline','scatter','column','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_VIEWPORT','options.viewport');

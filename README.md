@@ -240,7 +240,7 @@ See [the drilldown API and examples](https://github.com/PedroMorenoTrujillo/neur
 
 ## Supported planning families
 
-The current contract produces 62 frame families. These are planning capabilities; inclusion does not certify a renderer's feature parity or device performance.
+The current contract produces 63 frame families.
 
 | Family | Input | Notes |
 | --- | --- | --- |
@@ -272,6 +272,7 @@ The current contract produces 62 frame families. These are planning capabilities
 | Pareto | `PlanParetoSpec` | Ranked columns and cumulative percentage line. |
 | Waterfall | `PlanWaterfallSpec` | Changes and explicit intermediate/final totals. |
 | X-range | `PlanXRangeSpec` | Source start/end intervals on named rows, optional completion and grouped/overlapping lanes. |
+| Gantt | `PlanGanttSpec` | Work schedules with task hierarchy, completion, milestones and finish-to-start dependencies. |
 | Timeline | `PlanTimelineSpec` | Numeric or UTC events with original titles/descriptions and bounded labels. |
 | Bullet | `PlanBulletSpec` | Original measures and targets, with qualitative bands as separate decorations. |
 | Variwide | `PlanVariwideSpec` | Category widths proportional to original nonnegative Z values, with independent signed Y values. |
