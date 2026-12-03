@@ -25,7 +25,7 @@ export function stackedDomain<T>(data: NormalizedColumn<T>, state: ChartState, m
   const domain = normalizeNumericDomain(finiteExtent(calculated.value.extent), { includeZero: true, ...(data.spec.axes.y.domain ? { explicit: data.spec.axes.y.domain } : {}) });
   return domain.status === 'invalid' ? domain : ok(domain.status === 'ok' ? domain.domain : null);
 }
-export function projectStacked<T>(data: NormalizedColumn<T>, state: ChartState, plot: Plot, domain: Domain, mode: 'sum' | 'percent', window?: ChartCategoryWindow): ChartResult<StackedProjection<T>> {
+export function projectStacked<T>(data: NormalizedColumn<T>, state: ChartState, plot: Plot, domain: Domain, mode: 'sum' | 'percent', window?: ChartCategoryWindow, centerGap = 0): ChartResult<StackedProjection<T>> {
   if (![plot.x, plot.y, plot.width, plot.height].every(Number.isFinite) || plot.width <= 0 || plot.height <= 0) return invalid('INVALID_CONFIG', 'BAD_PLOT', 'plot');
   const { visible, result } = calculate(data, state, mode); if (result.status === 'invalid') return result;
   const horizontal = data.spec.orientation === 'horizontal', start = horizontal ? plot.y : plot.x, length = horizontal ? plot.height : plot.width;
@@ -35,7 +35,16 @@ export function projectStacked<T>(data: NormalizedColumn<T>, state: ChartState, 
   const bands = createBandScale(categoryFrame.value, data.spec.groupGap ?? .2); if (bands.status === 'invalid') return bands;
   let range: readonly [number, number] = horizontal ? [plot.x, plot.x + plot.width] : [plot.y + plot.height, plot.y];
   if (data.spec.axes.y.reversed) range = [range[1], range[0]];
-  const values = createLinearScale(domain, range, true); if (values.status === 'invalid') return values;
+  const direction = range[1] > range[0] ? 1 : -1;
+  const halfGap = horizontal && domain[0] < 0 && domain[1] > 0 ? Math.min(centerGap, plot.width / 2) / 2 : 0;
+  const offset = direction * halfGap;
+  const values = createLinearScale(domain, halfGap ? [range[0] + offset, range[1] - offset] : range, true);
+  if (values.status === 'invalid') return values;
+  const map = values.value.map;
+  const mapValue = halfGap ? (value: number, side = Math.sign(value)): number | null => {
+    const position = map(value);
+    return position === null ? null : position + side * offset;
+  } : map;
   const slotWidth = Math.min(bands.value.width, data.spec.maxBarWidth ?? Infinity);
   const rects: ColumnRect<T>[] = [], rows: ColumnRect<T>[][] = visible.map(() => []), byId = new Map<string, ColumnRect<T>>(), byCategory: Map<number, ColumnRect<T>>[] = data.spec.axes.x.values.map(() => new Map());
   for (let si = 0; si < visible.length; si++) {
@@ -44,7 +53,8 @@ export function projectStacked<T>(data: NormalizedColumn<T>, state: ChartState, 
       const categoryIndex = data.ranks.get(segment.point.x)!;
       if (categoryIndex < scoped.value.offset || categoryIndex >= scoped.value.offset + scoped.value.ids.length) continue;
       if (Math.max(segment.base, segment.end) < domain[0] || Math.min(segment.base, segment.end) > domain[1]) continue;
-      const p0 = values.value.map(segment.base), p1 = values.value.map(segment.end);
+      const side = halfGap ? Math.sign(segment.end || segment.base) : 0;
+      const p0 = mapValue(segment.base, side), p1 = mapValue(segment.end, side);
       if (p0 === null || p1 === null) return invalid('INVALID_DOMAIN', 'UNREPRESENTABLE_GEOMETRY', 'stack.rect');
       const point = segment.point, band = bands.value.band(point.x); if (!band) return invalid('INTERNAL_INVARIANT', 'MISSING_CATEGORY_BAND', 'viewport.x');
       const category = band.start + (band.width - slotWidth) / 2, origin = Math.min(p0, p1), size = Math.abs(p1 - p0), key = columnKey(series.spec.id, point.id);
@@ -55,7 +65,7 @@ export function projectStacked<T>(data: NormalizedColumn<T>, state: ChartState, 
       rects.push(rect); rows[si]!.push(rect); byId.set(key, rect); byCategory[categoryIndex]!.set(si, rect);
     }
   }
-  return ok(Object.freeze({ plot, horizontal, bands: bands.value, categoryOffset: scoped.value.offset, ranks: data.ranks, rects: Object.freeze(rects), rows: Object.freeze(rows.map(row => Object.freeze(row))), byId, byCategory: Object.freeze(byCategory), slotWidth, slotGap: 0, groupWidth: slotWidth, mapValue: values.value.map, stack: result.value }));
+  return ok(Object.freeze({ plot, horizontal, bands: bands.value, categoryOffset: scoped.value.offset, ranks: data.ranks, rects: Object.freeze(rects), rows: Object.freeze(rows.map(row => Object.freeze(row))), byId, byCategory: Object.freeze(byCategory), slotWidth, slotGap: 0, groupWidth: slotWidth, mapValue, stack: result.value }));
 }
 export function pickStacked<T>(projection: ColumnProjection<T>, x: number, y: number): ColumnRect<T> | null {
   const { plot, horizontal, bands, slotWidth } = projection;

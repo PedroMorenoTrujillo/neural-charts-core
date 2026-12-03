@@ -10,7 +10,7 @@ import {projectScatter} from '../scatter/geometry.js';
 import {createLinearScale} from '../internal/math/linear.js';
 import {selectNumericTicks} from '../internal/math/numeric-ticks.js';
 import {defaultPalette} from '../internal/chart/presentation.js';
-import type {PlanPieSpec,PlanDonutSpec,PlanGaugeSpec,PlanBubbleSpec,PlanScatterSpec,PlanBubbleSeries,PlanResult,PlanFrame,PlanSeries,PlanObservation,PlanViewportConfig,PlanReference,PlanCircle} from '../public/plan-types.js';
+import type {PlanPieSpec,PlanDonutSpec,PlanGaugeSpec,PlanBubbleSpec,PlanScatterSpec,PlanBubbleSeries,PlanResult,PlanFrame,PlanSeries,PlanObservation,PlanViewportConfig,PlanReference,PlanCircle,PlanCommand} from '../public/plan-types.js';
 import {freezePlan} from './input.js';
 import {preparePlanViewport,planViewportState} from './viewport.js';
 import {withViewportDomains} from '../internal/interaction/viewport-axes.js';
@@ -60,6 +60,8 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanGaugeSpec|Plan
     return finish({...base,series,observations:[{id:{seriesId:'reading',pointId:'value'},label:input.title,seriesName:input.unit??'',value:input.value,x:p.anchor.x,y:p.anchor.y,color,hit:{type:'sector',...p.frame,innerRadius:0,start:p.start,end:p.start+p.span}}],annotations:[{x:p.frame.cx,y:p.readingBaseline,text:String(input.value)+(input.unit??''),role:'value'},...(input.target?[{x:p.frame.cx,y:Math.min(side-12,p.readingBaseline+50),text:(input.target.label??'Target')+' '+input.target.value+(input.unit??''),role:'label' as const}]:[])]});
   }
   const scatter=spec.family==='scatter',source=spec.series;
+  const connectPoints = scatter ? spec.connectPoints : undefined;
+  if (connectPoints !== undefined && typeof connectPoints !== 'boolean') return invalidPlan('BAD_SCATTER_PATH', 'spec.connectPoints');
   if(!Array.isArray(source)||source.length>16||source.reduce((n,s)=>n+(Array.isArray(s?.data)?s.data.length:10001),0)>10000)return invalidPlan('INPUT_LIMIT','series');
   const sizes=new Map<string,{z:number;label:string}>();let maximum=0;
   for(const s of source){
@@ -94,7 +96,16 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanGaugeSpec|Plan
     for(const p of s.targets){const size=sizes.get(JSON.stringify([s.series.spec.id,p.point.id]))!,radius=scatter?p.radius:size.z>0?Math.min(44,width/4,height/4)*Math.max(6/44,Math.sqrt(size.z/maximum)):0;
       circles.push({pointId:p.point.id,cx:p.x,cy:p.y,radius});observations.push({id:{seriesId:s.series.spec.id,pointId:p.point.id},label:size.label,seriesName:s.series.spec.name,value:p.point.y,x:p.x,y:p.y,color,xValue:p.point.x,...(scatter?{}:{sizeValue:size.z}),hit:{type:'circle',cx:p.x,cy:p.y,radius}});
     }
-    series.push({id:s.series.spec.id,name:s.series.spec.name,color,circles});
+    const commands: PlanCommand[] | undefined = connectPoints ? [] : undefined;
+    if (commands) {
+      let previous = -2;
+      for (const target of s.targets) {
+        const index = s.series.byId.get(target.point.id)!;
+        commands.push({type: index === previous + 1 ? 'L' : 'M', x: target.x, y: target.y});
+        previous = index;
+      }
+    }
+    series.push({id:s.series.spec.id,name:s.series.spec.name,color,circles,...(commands ? {commands} : {})});
   }
   const plot={x:px,y:py,width:width-2*px,height:height-2*py},frame:PlanFrame={...base,series,observations,labels:xt.value.ticks.map(v=>({x:x.value.map(v)!,label:String(v),value:v,type:'number' as const})),grid:yt.value.ticks.map(v=>({y:y.value.map(v)!,label:String(v),value:v,type:'number' as const})),...(view?{viewport:planViewportState(view,{x:xt.value.domain,y:yt.value.domain},input.axes,plot)!}:{})};
   return finish(transform?transform(frame,{plot,xDomain:xt.value.domain,yDomain:yt.value.domain,mapX:x.value.map,mapY:y.value.map}):frame,references,!data.value.series.some(series=>!hidden.includes(series.spec.id)&&series.paired.length>0)?undefined:{plot,domains:{x:xt.value.domain,y:yt.value.domain},mapX:value=>typeof value==='number'?x.value.map(value):null,mapY:y.value.map,bandSourceAxes:input.axes},bands);

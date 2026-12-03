@@ -15,6 +15,7 @@ import type {PlanRelationshipSpec,PlanRelationshipMetadata} from './relationship
 import type {PlanBulletSpec,PlanBulletValue,PlanBulletSummary,PlanBulletBandGeometry,PlanBulletTargetGeometry} from './bullet-plan-types.js';
 import type {PlanVariwideSpec,PlanVariwideValue,PlanVariwideCategoryBand,PlanVariwideSummary} from './variwide-plan-types.js';
 import type {PlanXRangeSpec,PlanIntervalValue,PlanIntervalSummary} from './xrange-plan-types.js';
+import type {PlanGanttDependency,PlanGanttSpec,PlanGanttTaskSummary} from './gantt-plan-types.js';
 import type {PlanTimelineSpec,PlanTimelineEvent,PlanTimelineSummary} from './timeline-plan-types.js';
 import type {AreaChartSpec} from './area-types.js';
 import type {SplineChartSpec} from './spline-types.js';
@@ -92,7 +93,11 @@ export type PlanCartesianMixedSpec=MixedPlanBase&(
 export type PlanMixedSpec=PlanCartesianMixedSpec|import('./mixed-range-plan-types.js').PlanMixedRangeSpec;
 export type PlanTreemapNode=Readonly<{id:string;label?:string}>&(Readonly<{value:number|null;children?:never}>|Readonly<{children:readonly PlanTreemapNode[];value?:never}>);
 export interface PlanTreemapSpec {readonly family:'treemap';readonly title:string;readonly description?:string;readonly root:PlanTreemapNode;}
-export type PlanScatterSpec=Pick<ScatterChartSpec,'family'|'title'|'description'|'axes'>&{readonly series:readonly Pick<ScatterChartSpec['series'][number],'id'|'name'|'color'|'data'>[]};
+export type PlanScatterSpec=Pick<ScatterChartSpec,'family'|'title'|'description'|'axes'>&{
+  /** Draw a trajectory in input order, breaking at absent or clipped points. */
+  readonly connectPoints?: boolean;
+  readonly series:readonly Pick<ScatterChartSpec['series'][number],'id'|'name'|'color'|'data'>[];
+};
 export type PlanColumnSpec = Pick<ColumnChartSpec, 'family' | 'title' | 'description' | 'axes' | 'series' | 'orientation' | 'groupGap' | 'barGap' | 'maxBarWidth'>;
 export type PlanWaterfallPoint=Readonly<{id:string;x:string}>&(Readonly<{type:'delta';value:number}>|Readonly<{type:'subtotal'|'total';value?:never}>);
 export interface PlanWaterfallSeries {readonly id:string;readonly name:string;readonly color?:string;readonly data:readonly PlanWaterfallPoint[];}
@@ -134,15 +139,18 @@ import type {PlanFlameSpec,PlanFlameValue,PlanFlameLayout} from './flame-plan-ty
 export type {PlanFlameSpec,PlanFlameSpan,PlanFlameValue,PlanFlameLayout} from './flame-plan-types.js';
 import type {PlanViolinSpec,PlanViolinValue,PlanViolinLayout} from './violin-plan-types.js';
 export type {PlanViolinSpec,PlanViolinSample,PlanViolinGroup,PlanViolinValue,PlanViolinDensity,PlanViolinGroupFrame,PlanViolinLayout} from './violin-plan-types.js';
-export type PlanSpec = PlanFinancialSpec | PlanRegressionSpec | PlanFanSpec | PlanViolinSpec | PlanFlameSpec | PlanDendrogramSpec | PlanParallelSpec | PlanWindRoseSpec | PlanRadialBarSpec | PlanHeatmapSpec | PlanVennSpec | PlanContourSpec | PlanTilemapSpec | PlanPictorialSpec | PlanWordCloudSpec | PlanRelationshipSpec | PlanBulletSpec | PlanVariwideSpec | PlanXRangeSpec | PlanTimelineSpec | PlanSankeySpec | PlanVectorSpec | PlanWindbarbSpec | PlanNetworkgraphSpec | PlanPackedBubbleSpec | PlanSunburstSpec | PlanNodeGraphSpec | PlanVariablePieSpec | PlanItemSpec | PlanPolygonSpec | PlanLollipopSpec | PlanDumbbellSpec | PlanColumnPyramidSpec | PlanBoxplotSpec | PlanErrorbarSpec | PlanStreamgraphSpec | PlanRangeSpec | PlanHistogramSpec | PlanBellcurveSpec | PlanAreaSplineSpec | PlanFunnelSpec | PlanPyramidSpec | PlanParetoSpec | PlanRadarSpec | PlanPolarSpec | PlanWaterfallSpec | PlanTreemapSpec | PlanMixedSpec | PlanAreaSpec | PlanSplineSpec | PlanScatterSpec | PlanLineSpec | PlanColumnSpec | PlanPieSpec | PlanDonutSpec | PlanGaugeSpec | PlanBubbleSpec;
+export type PlanSpec = PlanFinancialSpec | PlanRegressionSpec | PlanFanSpec | PlanViolinSpec | PlanFlameSpec | PlanDendrogramSpec | PlanParallelSpec | PlanWindRoseSpec | PlanRadialBarSpec | PlanHeatmapSpec | PlanVennSpec | PlanContourSpec | PlanTilemapSpec | PlanPictorialSpec | PlanWordCloudSpec | PlanRelationshipSpec | PlanBulletSpec | PlanVariwideSpec | PlanXRangeSpec | PlanGanttSpec | PlanTimelineSpec | PlanSankeySpec | PlanVectorSpec | PlanWindbarbSpec | PlanNetworkgraphSpec | PlanPackedBubbleSpec | PlanSunburstSpec | PlanNodeGraphSpec | PlanVariablePieSpec | PlanItemSpec | PlanPolygonSpec | PlanLollipopSpec | PlanDumbbellSpec | PlanColumnPyramidSpec | PlanBoxplotSpec | PlanErrorbarSpec | PlanStreamgraphSpec | PlanRangeSpec | PlanHistogramSpec | PlanBellcurveSpec | PlanAreaSplineSpec | PlanFunnelSpec | PlanPyramidSpec | PlanParetoSpec | PlanRadarSpec | PlanPolarSpec | PlanWaterfallSpec | PlanTreemapSpec | PlanMixedSpec | PlanAreaSpec | PlanSplineSpec | PlanScatterSpec | PlanLineSpec | PlanColumnSpec | PlanPieSpec | PlanDonutSpec | PlanGaugeSpec | PlanBubbleSpec;
 export interface PlanOptions {
   /** Explicit opt-in resource budget. Existing default limits are preserved. */
   readonly capacity?:Readonly<{points?:number;categories?:number}>;
   readonly hierarchy?:import('./hierarchy-layout-plan-types.js').PlanHierarchyLayoutOptions;
+  readonly gantt?:import('./gantt-plan-types.js').PlanGanttOptions;
   readonly scales?:import('./log-plan-types.js').PlanScales;
   readonly circular?:import('./circular-plan-types.js').PlanCircularOptions;
   /** Original column series partition; requires sum/percent stacking. */
   readonly stackGroups?:readonly PlanStackGroup[];
+  /** Total space in pixels between the negative and positive halves of a horizontal stack. */
+  readonly centerGap?: number;
   /** Renderer-only measured-text port, supported by WordCloud. */
   readonly wordcloudText?:PlanWordCloudTextInput;
   readonly width: number;
@@ -219,6 +227,7 @@ export interface PlanObservation {
   readonly tilemap?:PlanTilemapValue;
   readonly pictorial?:PlanPictorialValue;
   readonly interval?:PlanIntervalValue;
+  readonly gantt?:PlanGanttTaskSummary;
   readonly event?:PlanTimelineEvent;
   readonly relationship?:PlanRelationshipMetadata;
   readonly bullet?:PlanBulletValue;
@@ -270,6 +279,9 @@ export interface PlanFrame {
   readonly variwideData?:readonly PlanVariwideSummary[];
   readonly variwideLayout?:Readonly<{status:'ready'|'no-positive-width';incomplete:boolean}>;
   readonly intervals?:readonly PlanIntervalSummary[];
+  readonly ganttTasks?:readonly PlanGanttTaskSummary[];
+  readonly ganttRows?:import('./gantt-plan-types.js').PlanGanttRows;
+  readonly ganttDependencies?:readonly PlanGanttDependency[];
   readonly events?:readonly PlanTimelineSummary[];
   readonly distribution?:PlanDistributionSummary;
   readonly secondaryGrid?:readonly Readonly<{y:number;label:string;value?:number;type?:'number'|'time'}>[];

@@ -21,6 +21,7 @@ import {planChord} from './chord.js';
 import {planBullet} from './bullet.js';
 import {planVariwide} from './variwide.js';
 import {planXRange} from './xrange.js';
+import {planGantt} from './gantt.js';
 import {planTimeline} from './timeline.js';
 import {planDirectional} from './directional.js';
 import {planFunnel} from './funnel.js';
@@ -79,14 +80,21 @@ const isFinancialSpec=(value:PlanSpec):value is PlanFinancialSpec=>!!value&&type
 export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
   try{
     const ownedOptions=ownPlanInput(options) as PlanOptions;
-    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(key=>!['width','height','hiddenSeriesIds','stacking','stackGroups','viewport','references','referenceBands','scales','hierarchy','wordcloudText','circular','capacity'].includes(key)))return invalidPlan('UNKNOWN_OPTION','options');
+    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(key=>!['width','height','hiddenSeriesIds','stacking','stackGroups','centerGap','viewport','references','referenceBands','scales','hierarchy','wordcloudText','circular','capacity','gantt'].includes(key)))return invalidPlan('UNKNOWN_OPTION','options');
     const {width,height}=ownedOptions,hidden=ownedOptions.hiddenSeriesIds??[];
     if(!Number.isFinite(width)||!Number.isFinite(height)||width<64||height<64||width>10000||height>10000)return invalidPlan('BAD_VIEWPORT','options');
     const capacity=planCapacity(ownedOptions.capacity),spec=ownPlanInput(value,capacity) as PlanSpec;
+    if (ownedOptions.centerGap !== undefined && (spec?.family !== 'column' || ownedOptions.scales !== undefined || ownedOptions.stackGroups !== undefined)) {
+      return invalidPlan('CENTER_GAP_REQUIRES_HORIZONTAL_STACK', 'options.centerGap');
+    }
     if(!Array.isArray(hidden)||hidden.length>planSeriesLimit(spec?.family,ownedOptions.stacking)||hidden.some(id=>typeof id!=='string'||!id||id.length>256)||new Set(hidden).size!==hidden.length)return invalidPlan('BAD_VISIBILITY','options.hiddenSeriesIds');
     if(isFinancialSpec(spec))return planFinancialChart(spec,ownedOptions);
-    if(!spec||typeof spec!=='object'||!['regression','fan','violin','flame','dendrogram','parallel','windrose','radialbar','heatmap','venn','contour','tilemap','pictorial','wordcloud','dependencywheel','arcdiagram','chord','bullet','variwide','xrange','timeline','sankey','vector','windbarb','networkgraph','packedbubble','sunburst','treegraph','organization','variablepie','item','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','histogram','bellcurve','areaspline','funnel','pyramid','pareto','radar','polar','waterfall','treemap','mixed','line','area','spline','scatter','column','pie','donut','gauge','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_FAMILY','family');
+    if(!spec||typeof spec!=='object'||!['regression','fan','violin','flame','dendrogram','parallel','windrose','radialbar','heatmap','venn','contour','tilemap','pictorial','wordcloud','dependencywheel','arcdiagram','chord','bullet','variwide','xrange','gantt','timeline','sankey','vector','windbarb','networkgraph','packedbubble','sunburst','treegraph','organization','variablepie','item','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','histogram','bellcurve','areaspline','funnel','pyramid','pareto','radar','polar','waterfall','treemap','mixed','line','area','spline','scatter','column','pie','donut','gauge','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_FAMILY','family');
     if(ownedOptions.hierarchy!==undefined&&spec.family!=='treegraph'&&spec.family!=='organization')return invalidPlan('UNSUPPORTED_HIERARCHY_LAYOUT','options.hierarchy');
+    if(ownedOptions.gantt!==undefined&&spec.family!=='gantt')return invalidPlan('UNSUPPORTED_GANTT_LAYOUT','options.gantt');
+    if (ownedOptions.scales !== undefined && spec.family === 'scatter' && spec.connectPoints) {
+      return invalidPlan('SCATTER_PATH_REQUIRES_LINEAR_AXES', 'spec.connectPoints');
+    }
     if(ownedOptions.scales!==undefined)return planLogarithmic(spec,ownedOptions);
     const checkedBands=validatePlanReferenceBands(ownedOptions.referenceBands,spec);if(checkedBands.status==='invalid')return checkedBands;
     if(ownedOptions.stacking!==undefined&&(!['column','area','areaspline','mixed','pictorial'].includes(spec.family)||!['sum','percent'].includes(ownedOptions.stacking)))return invalidPlan('BAD_STACK_MODE','options.stacking');
@@ -112,6 +120,7 @@ export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
     if(spec.family==='bullet')return planBullet(spec,ownedOptions);
     if(spec.family==='variwide')return planVariwide(spec,ownedOptions);
     if(spec.family==='xrange')return planXRange(spec,ownedOptions);
+    if(spec.family==='gantt')return planGantt(spec,ownedOptions,capacity.points);
     if(spec.family==='timeline')return planTimeline(spec,ownedOptions);
     if(spec.family==='sankey')return planSankey(spec,ownedOptions);
     if(ownedOptions.viewport!==undefined&&!['vector','windbarb','networkgraph','packedbubble','treegraph','organization','polygon','lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','columnrange','areaspline','pareto','waterfall','mixed','line','area','spline','scatter','column','bubble'].includes(spec.family))return invalidPlan('UNSUPPORTED_VIEWPORT','options.viewport');
@@ -120,7 +129,9 @@ export function planChart(value:PlanSpec,options:PlanOptions):PlanResult {
     const common=['family','title','description'];
     const allowed=spec.family==='funnel'?[...common,'data','neckWidth','neckHeight','reversed']:spec.family==='pyramid'?[...common,'data','reversed']:spec.family==='pareto'?[...common,'data']:spec.family==='radar'?[...common,'axes','series']:spec.family==='polar'?[...common,'data','domain','radiusScale']:spec.family==='waterfall'?[...common,'axes','series','startValue','groupGap','maxBarWidth']:spec.family==='treemap'?[...common,'root']:spec.family==='mixed'?[...common,'axes','series','groupGap','barGap','maxBarWidth']:['line','area','spline','scatter','bubble'].includes(spec.family)?[...common,'axes','series']:spec.family==='column'?[...common,'axes','series','orientation','groupGap','barGap','maxBarWidth']:spec.family==='gauge'?[...common,'value','domain','preset','unit','color','bands','target']:[...common,'data',...(spec.family==='donut'?['holeRatio']:[])];
     const extra=spec.family==='vector'?['axes','series','unit']:spec.family==='windbarb'?['axes','series']:spec.family==='packedbubble'?['series','splitSeries']:spec.family==='networkgraph'?['nodes','links','groups']:spec.family==='sunburst'?['root']:spec.family==='treegraph'||spec.family==='organization'?['nodes','links','groups']:spec.family==='variablepie'?['data','zDomain','minRadiusRatio','radiusScale']:spec.family==='item'?['data','columns']:spec.family==='polygon'?['axes','series']:['lollipop','dumbbell','columnpyramid'].includes(spec.family)?['axes','series','groupGap','barGap','maxBarWidth',...(spec.family==='columnpyramid'?[]:['markerRadius'])]:spec.family==='boxplot'?[...common,'axes','series','groupGap','barGap','maxBarWidth','whiskerWidth']:spec.family==='errorbar'?[...common,'axes','series','groupGap','barGap','maxBarWidth','capWidth']:spec.family==='histogram'?['samples','binCount']:spec.family==='bellcurve'?['samples','intervals','standardDeviations']:spec.family==='columnrange'?['axes','series','groupGap','barGap','maxBarWidth']:['lollipop','dumbbell','columnpyramid','boxplot','errorbar','streamgraph','arearange','areasplinerange','areaspline'].includes(spec.family)?['axes','series']:null;
-    if(Object.keys(spec).some(key=>!(extra?[...common,...extra]:allowed).includes(key)))return invalidPlan('UNKNOWN_OPTION','spec');
+    const accepted = extra ? [...common, ...extra] : allowed;
+    if (spec.family === 'scatter') accepted.push('connectPoints');
+    if(Object.keys(spec).some(key=>!accepted.includes(key)))return invalidPlan('UNKNOWN_OPTION','spec');
     if(spec.family==='vector'||spec.family==='windbarb')return planDirectional(spec,ownedOptions,references);
     if(spec.family==='networkgraph'||spec.family==='packedbubble')return planNetworkPacking(spec,ownedOptions);
     if(spec.family==='sunburst'||spec.family==='treegraph'||spec.family==='organization')return planHierarchy(spec,ownedOptions);

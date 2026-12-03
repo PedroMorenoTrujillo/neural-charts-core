@@ -2,7 +2,7 @@
 
 Renderer-independent chart planning and geometry in strict TypeScript. The Core converts source data and a viewport size into a read-only frame that a renderer can paint.
 
-**Version 0.1.6 is experimental.** Public contracts can change before 1.0. Pin the version while integrating a renderer.
+**Version 0.1.7 is experimental.** Public contracts can change before 1.0. Pin the version while integrating a renderer.
 
 Version 0.1.0 replaces the public `kind` discriminator with `type`. This is a breaking contract change from 0.0.24; chart geometry, calculations, source identities and values are unchanged.
 
@@ -12,7 +12,7 @@ The local candidate increases the unstacked line, spline and area series limit t
 
 ```sh
 npm install @neural-charts/core@0.1.4
-npm install @neural-charts/core@0.1.6
+npm install @neural-charts/core@0.1.7
 ```
 
 The package ships ESM JavaScript and TypeScript declarations. It has no runtime dependencies, framework peer dependencies, browser globals, native bridges or module initialization side effects. Its declarations compile with `lib: ["ES2022"]`, without DOM types. Development and package verification use Node.js 22 or newer.
@@ -103,6 +103,7 @@ Planning is synchronous. Inputs are owned internally so subsequent caller mutati
 | `referenceBands` | `readonly PlanReferenceBand[]` | Up to 32 named intervals in represented axis units; clipped boxes retain their original endpoints. Paint belongs to the host. |
 | `scales` | `PlanScales` | Optional base-10 logarithmic X/Y projection for line, scatter and bubble. Original values stay unchanged; known log coordinates, domains and decorations must be positive. |
 | `hierarchy` | `PlanHierarchyLayoutOptions` | Horizontal or vertical layout for treegraph and organization. Keeps original topology and a physical XY viewport. |
+| `centerGap` | `number` | Total pixel gap at zero in a horizontal stack with no stack groups. Defaults to zero. A signed visible domain is required and the effective gap is capped at half the plot width. |
 
 Unknown top-level planning options are rejected. Chart-specific validators also reject unsupported shapes and invalid values. TypeScript types help at build time; inspect the result for untrusted or remote data at runtime.
 
@@ -240,7 +241,7 @@ See [the drilldown API and examples](https://github.com/PedroMorenoTrujillo/neur
 
 ## Supported planning families
 
-The current contract produces 62 frame families. These are planning capabilities; inclusion does not certify a renderer's feature parity or device performance.
+The current contract produces 63 frame families.
 
 | Family | Input | Notes |
 | --- | --- | --- |
@@ -272,6 +273,7 @@ The current contract produces 62 frame families. These are planning capabilities
 | Pareto | `PlanParetoSpec` | Ranked columns and cumulative percentage line. |
 | Waterfall | `PlanWaterfallSpec` | Changes and explicit intermediate/final totals. |
 | X-range | `PlanXRangeSpec` | Source start/end intervals on named rows, optional completion and grouped/overlapping lanes. |
+| Gantt | `PlanGanttSpec` | Work schedules with task hierarchy, completion, milestones and finish-to-start dependencies. |
 | Timeline | `PlanTimelineSpec` | Numeric or UTC events with original titles/descriptions and bounded labels. |
 | Bullet | `PlanBulletSpec` | Original measures and targets, with qualitative bands as separate decorations. |
 | Variwide | `PlanVariwideSpec` | Category widths proportional to original nonnegative Z values, with independent signed Y values. |

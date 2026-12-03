@@ -28,7 +28,7 @@ export function hitTestPlanRegion(frame:PlanFrame,x:number,y:number):PlanObserva
     let mask=0;for(const circle of frame.vennLayout?.circles??[])if(Math.hypot(x-circle.cx,y-circle.cy)<=circle.radius)mask|=circle.bit;
     return mask?frame.observations.find(observation=>observation.venn?.mask===mask):undefined;
   }
-  if(frame.family!=='contour'&&frame.family!=='pictorial')return undefined;
+  if(frame.family!=='contour'&&frame.family!=='pictorial'&&frame.family!=='gantt')return undefined;
   for(let i=frame.observations.length-1;i>=0;i--){const observation=frame.observations[i]!;if(observation.hit&&containsPlanHit(observation.hit,x,y))return observation;}
   return undefined;
 }
@@ -59,7 +59,7 @@ export function preparePlanRegionHit(frame:PlanFrame):PlanRegionHitIndex|undefin
     const circles=frame.vennLayout?.circles??[],byMask=new Map(frame.observations.filter(observation=>observation.venn).map(observation=>[observation.venn!.mask,observation]));
     return Object.freeze({query(x:number,y:number){if(!Number.isFinite(x)||!Number.isFinite(y))return undefined;let mask=0;for(const circle of circles)if(Math.hypot(x-circle.cx,y-circle.cy)<=circle.radius)mask|=circle.bit;return mask?byMask.get(mask):undefined;}});
   }
-  if(frame.family!=='contour'&&frame.family!=='pictorial')return undefined;
+  if(frame.family!=='contour'&&frame.family!=='pictorial'&&frame.family!=='gantt')return undefined;
   const entries:Entry[]=[];for(const [rank,observation]of frame.observations.entries()){if(!observation.hit)continue;const bounds=boundsOf(observation.hit);if(bounds)entries.push({observation,hit:observation.hit,rank,bounds});}
   const root=entries.length?branch(entries):undefined;
   return Object.freeze({query(x:number,y:number){
