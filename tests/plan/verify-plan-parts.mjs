@@ -82,5 +82,19 @@ check('all parts results own deeply frozen geometry without mutating user source
   for(const spec of [variable,item,polygon]){const original=structuredClone(spec),snapshot=structuredClone(original),result=planChart(original,options);assert.equal(result.status,'ok');deepFrozen(result);assert.deepEqual(original,snapshot);assert.ok(!Object.isFrozen(original));if(original.data)original.data[0].value=999;else original.series[0].data[0].y=999;assert.notEqual(result.frame.observations[0].value,999);}
 });
 
+check('scatter trajectories preserve source order and break at missing or clipped points', () => {
+  const axis = {type: 'linear', domain: [0, 10]};
+  const data = [[2, 2], [1, 3], [null, 4], [3, 5], [12, 6], [4, 7], [5, 6]]
+    .map(([x, y], i) => ({id: String(i), x, y}));
+  const spec = {family: 'scatter', title: 'Trajectories', axes: {x: axis, y: axis},
+    series: [{id: 'walk', name: 'Walk', data}]};
+  const connected = frame({...spec, connectPoints: true});
+  assert.deepEqual(connected.observations.map(point => point.id.pointId), ['0', '1', '3', '5', '6']);
+  const commands = connected.series[0].commands;
+  assert.deepEqual(commands.map(command => command.type), ['M', 'L', 'M', 'M', 'L']);
+  assert(commands[0].x > commands[1].x);
+  assert.equal(frame(spec).series[0].commands, undefined);
+});
+
 writeFileSync(new URL('../../work/reports/core-plan-parts-current.json',import.meta.url),JSON.stringify({status:'passed',checks,encoding:'Independent variablepie angle/radius; exact integer item circles with one original-category observation; strict ordered simple polygons with original source-vertex selection only.',referencePolicyNote:'Explicit-domain references remain projected when all range series are hidden; cross-family consistency decision is deferred.'},null,2)+'\n');
 console.log(`PASS ${checks.length} parts Core contract checks`);

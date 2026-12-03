@@ -93,7 +93,11 @@ export type PlanCartesianMixedSpec=MixedPlanBase&(
 export type PlanMixedSpec=PlanCartesianMixedSpec|import('./mixed-range-plan-types.js').PlanMixedRangeSpec;
 export type PlanTreemapNode=Readonly<{id:string;label?:string}>&(Readonly<{value:number|null;children?:never}>|Readonly<{children:readonly PlanTreemapNode[];value?:never}>);
 export interface PlanTreemapSpec {readonly family:'treemap';readonly title:string;readonly description?:string;readonly root:PlanTreemapNode;}
-export type PlanScatterSpec=Pick<ScatterChartSpec,'family'|'title'|'description'|'axes'>&{readonly series:readonly Pick<ScatterChartSpec['series'][number],'id'|'name'|'color'|'data'>[]};
+export type PlanScatterSpec=Pick<ScatterChartSpec,'family'|'title'|'description'|'axes'>&{
+  /** Draw a trajectory in input order, breaking at absent or clipped points. */
+  readonly connectPoints?: boolean;
+  readonly series:readonly Pick<ScatterChartSpec['series'][number],'id'|'name'|'color'|'data'>[];
+};
 export type PlanColumnSpec = Pick<ColumnChartSpec, 'family' | 'title' | 'description' | 'axes' | 'series' | 'orientation' | 'groupGap' | 'barGap' | 'maxBarWidth'>;
 export type PlanWaterfallPoint=Readonly<{id:string;x:string}>&(Readonly<{type:'delta';value:number}>|Readonly<{type:'subtotal'|'total';value?:never}>);
 export interface PlanWaterfallSeries {readonly id:string;readonly name:string;readonly color?:string;readonly data:readonly PlanWaterfallPoint[];}
@@ -145,6 +149,8 @@ export interface PlanOptions {
   readonly circular?:import('./circular-plan-types.js').PlanCircularOptions;
   /** Original column series partition; requires sum/percent stacking. */
   readonly stackGroups?:readonly PlanStackGroup[];
+  /** Total space in pixels between the negative and positive halves of a horizontal stack. */
+  readonly centerGap?: number;
   /** Renderer-only measured-text port, supported by WordCloud. */
   readonly wordcloudText?:PlanWordCloudTextInput;
   readonly width: number;

@@ -103,6 +103,7 @@ Planning is synchronous. Inputs are owned internally so subsequent caller mutati
 | `referenceBands` | `readonly PlanReferenceBand[]` | Up to 32 named intervals in represented axis units; clipped boxes retain their original endpoints. Paint belongs to the host. |
 | `scales` | `PlanScales` | Optional base-10 logarithmic X/Y projection for line, scatter and bubble. Original values stay unchanged; known log coordinates, domains and decorations must be positive. |
 | `hierarchy` | `PlanHierarchyLayoutOptions` | Horizontal or vertical layout for treegraph and organization. Keeps original topology and a physical XY viewport. |
+| `centerGap` | `number` | Total pixel gap at zero in a horizontal stack with no stack groups. Defaults to zero. A signed visible domain is required and the effective gap is capped at half the plot width. |
 
 Unknown top-level planning options are rejected. Chart-specific validators also reject unsupported shapes and invalid values. TypeScript types help at build time; inspect the result for untrusted or remote data at runtime.
 

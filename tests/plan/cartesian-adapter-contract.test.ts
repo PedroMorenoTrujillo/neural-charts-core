@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planCartesianChart } from '../../src/cartesian.js';
+import { planChart } from '../../src/plan.js';
 import type { PlanOptions, PlanSpec } from '../../src/plan.js';
 
 const size = {width: 480, height: 320};
@@ -37,6 +38,47 @@ describe('standalone Cartesian package boundary', () => {
     });
     expect(chart({...line, series: [{...sales, data: null}]})).toMatchObject({
       status: 'invalid', diagnostic: {reason: 'INPUT_LIMIT', path: 'series'},
+    });
+  });
+
+  it.each([false, true])('uses one scale across a centered gap (reversed=%s)', reversed => {
+    const data = {
+      ...column, orientation: 'horizontal',
+      axes: {...column.axes, y: {...numeric, domain: [-100, 100], reversed}},
+      series: [
+        {id: 'negative', name: 'Negative', data: [{id: 'n', x: 'first', y: -50}]},
+        {id: 'positive', name: 'Positive', data: [{id: 'p', x: 'first', y: 50}]},
+        {id: 'stack', name: 'Stack', data: [{id: 'extra', x: 'first', y: 20}]},
+        {id: 'zero', name: 'Zero', data: [{id: 'z', x: 'second', y: 0}]},
+      ],
+    } as const satisfies PlanSpec;
+    const result = chart(data, {...size, stacking: 'sum', centerGap: 24,
+      references: [{id: 'zero', axis: 'y', value: 0}]});
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    const [negative, positive, stack, zero] = result.frame.series.map(series => series.bars![0]!);
+    const midpoint = size.width / 2;
+    expect(zero!.width).toBe(0);
+    expect(zero!.x).toBe(midpoint);
+    expect(negative!.width).toBeCloseTo(positive!.width);
+    expect(stack!.width / positive!.width).toBeCloseTo(.4);
+    const [left, right] = reversed ? [positive!, negative!] : [negative!, positive!];
+    expect(left.x + left.width).toBeCloseTo(midpoint - 12);
+    expect(right.x).toBeCloseTo(midpoint + 12);
+    expect(result.frame.observations.map(point => point.value)).toEqual([-50, 50, 20, 0]);
+    expect(result.frame.references?.[0]).toMatchObject({status: 'visible', line: {x1: midpoint, x2: midpoint}});
+  });
+
+  it('uses the ordinary baseline on a one-sided domain and validates incompatible options', () => {
+    const data = {...column, orientation: 'horizontal'} as const;
+    const stacked = {...size, stacking: 'sum'} as const;
+    expect(chart(data, {...stacked, centerGap: 24})).toEqual(chart(data, stacked));
+    expect(chart(data, {...stacked, centerGap: -1})).toMatchObject({status: 'invalid', diagnostic: {reason: 'BAD_CENTER_GAP'}});
+    expect(chart(column, {...stacked, centerGap: 24})).toMatchObject({
+      status: 'invalid', diagnostic: {reason: 'CENTER_GAP_REQUIRES_HORIZONTAL_STACK'},
+    });
+    expect(planChart(data, {...stacked, centerGap: 24, stackGroups: [{id: 'sales', label: 'Sales', seriesIds: ['sales']}]})).toMatchObject({
+      status: 'invalid', diagnostic: {reason: 'CENTER_GAP_REQUIRES_HORIZONTAL_STACK'},
     });
   });
 

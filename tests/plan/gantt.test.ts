@@ -17,6 +17,28 @@ function planned(data: PlanGanttSpec = source) {
   return result.frame;
 }
 
+it('allows bars to fill a row and keeps the full bar interactive without touching adjacent rows', () => {
+  const data = {...source, tasks: [
+    {id: 'first', label: 'First', start: 0, end: 15},
+    {id: 'second', label: 'Second', start: 0, end: 15},
+  ]} satisfies PlanGanttSpec;
+  const result = planChart(data, {...options, gantt: {barHeightRatio: 'auto'}});
+  if (result.status === 'invalid' || !result.frame.viewport?.plot) throw Error('Expected Gantt time plot');
+  const {frame} = result;
+  const [first, second] = frame.series[0]!.bars!;
+  const height = frame.viewport!.plot!.height / 2;
+  expect(first!.height).toBeCloseTo(height);
+  expect(first!.y + first!.height).toBeCloseTo(second!.y);
+  const hit = preparePlanRegionHit(frame);
+  expect(hit?.query(first!.x + first!.width / 2, first!.y + 1)?.id.pointId).toBe('first');
+  expect(hit?.query(second!.x + second!.width / 2, second!.y + 1)?.id.pointId).toBe('second');
+  expect(planned(data).series[0]?.bars?.[0]?.height).toBe(32);
+  const half = planChart(data, {...options, gantt: {barHeightRatio: .5}});
+  if (half.status === 'invalid') throw Error(half.diagnostic.reason);
+  expect(half.frame.series[0]?.bars?.[0]?.height).toBeCloseTo(height / 2);
+  expect(planChart(data, {...options, gantt: {barHeightRatio: 1.1}}).status).toBe('invalid');
+});
+
 it('groups several jobs into each resource row, preserving empty rows and task identity', () => {
   const data = {
     ...source,
@@ -60,6 +82,41 @@ it('rejects invalid resource declarations or missing assignments in resource vie
     .toMatchObject({status: 'invalid', diagnostic: {reason: 'DUPLICATE_ID'}});
   expect(planChart({...data, tasks: [{id: 'task', label: 'Task', start: 0, end: 1, resourceId: 'missing'}]}, options))
     .toMatchObject({status: 'invalid', diagnostic: {reason: 'UNKNOWN_GANTT_RESOURCE'}});
+});
+
+it('seeks an ordered resource window and preserves overlap order on disordered input', () => {
+  const task = (id: string, start: number, end: number) => ({id, label: id, resourceId: 'line', start, end});
+  const before = task('before', 0, 10), first = task('first', 10, 25), second = task('second', 20, 35);
+  const last = task('last', 35, 40), after = task('after', 40, 50);
+  const data = {...source, resources: [{id: 'line', label: 'Line'}]};
+  const viewport = {...options, viewport: {axes: 'x', value: {x: [20, 35]}}} as const;
+  for (const [tasks, expected] of [
+    [[before, first, second, last, after], ['first', 'second', 'last']],
+    [[before, second, first, last, after], ['second', 'first', 'last']],
+    [[before, task('long', 5, 49), first, second, last, after], ['long', 'first', 'second', 'last']],
+  ] as const) {
+    const result = planChart({...data, tasks}, viewport);
+    if (result.status === 'invalid') throw Error(result.diagnostic.reason);
+    expect(result.frame.observations.map(item => item.id.pointId)).toEqual(expected);
+  }
+});
+
+it('indexes a large unordered lane without dropping long spans, milestones or boundary tasks', () => {
+  const tasks: PlanGanttTask[] = Array.from({length: 2048}, (_, index) => {
+    const start = (index * 821 % 2048) * 10;
+    const id = 'task-' + index;
+    return {id, label: id, resourceId: 'line', start, end: start + (index % 13 ? 9 : 5000)};
+  });
+  tasks.splice(12, 0, {id: 'milestone', label: 'Milestone', resourceId: 'line', start: 19000, milestone: true});
+  const data = {...source, tasks, resources: [{id: 'line', label: 'Line'}]};
+  for (const [min, max] of [[1000, 1000.5], [19000, 19020], [19020, 19030]] as const) {
+    const result = planChart(data, {...options, viewport: {axes: 'x', value: {x: [min, max]}}});
+    if (result.status === 'invalid') throw Error(result.diagnostic.reason);
+    const displayed = result.frame.viewport?.displayed.x;
+    if (!displayed) throw Error('Expected viewport');
+    const expected = tasks.filter(task => task.start! <= displayed[1] && (task.end ?? task.start!) >= displayed[0]);
+    expect(result.frame.observations.map(item => item.id.pointId)).toEqual(expected.map(task => task.id));
+  }
 });
 
 it('inherits connector defaults and applies per-dependency style and geometry', () => {

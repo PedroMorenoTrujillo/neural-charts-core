@@ -273,8 +273,18 @@ function hiddenTasks(schedule: PreparedSchedule): readonly PlanGanttTaskSummary[
     task.visible ? Object.freeze({...task, visible: false}) : task));
 }
 
-type ResourceRow = PlanGanttResource & {readonly tasks: PlanGanttTaskSummary[]};
+interface ResourceIntervals {
+  readonly byStart: Uint32Array;
+  readonly latestEnd: Float64Array;
+  readonly leaf: number;
+}
+type ResourceRow = PlanGanttResource & {
+  readonly tasks: PlanGanttTaskSummary[];
+  ordered: boolean;
+  intervals?: ResourceIntervals;
+};
 type ResourceLayout = Readonly<{rows: readonly ResourceRow[]; unassigned?: string}>;
+const endOf = (task: PlanGanttTaskSummary) => task.end ?? task.start!;
 
 function resourceLayout(input: unknown, schedule: PreparedSchedule, limit: number): ResourceLayout {
   if (input === undefined && schedule.hasResources) fail('spec.resources', 'GANTT_RESOURCES_REQUIRED');
@@ -285,7 +295,7 @@ function resourceLayout(input: unknown, schedule: PreparedSchedule, limit: numbe
     const raw = record(item, ['id', 'label'], ['id', 'label'], path);
     const id = text(raw.id, path + '.id', 256);
     if (resources.has(id)) fail(path + '.id', 'DUPLICATE_ID');
-    resources.set(id, {id, label: text(raw.label, path + '.label', 256, true), tasks: []});
+    resources.set(id, {id, label: text(raw.label, path + '.label', 256, true), tasks: [], ordered: true});
   }
   const rows = [...resources.values()];
   const cached = schedule.resourceLayout;
@@ -299,11 +309,56 @@ function resourceLayout(input: unknown, schedule: PreparedSchedule, limit: numbe
     }
     const entry = resources.get(task.resourceId);
     if (!entry) fail('spec.tasks', 'UNKNOWN_GANTT_RESOURCE');
-    if (task.visible) entry.tasks.push(task);
+    if (task.visible && !task.missing) {
+      const previous = entry.tasks.at(-1);
+      if (previous && entry.ordered && (task.start! < previous.start! || endOf(task) < endOf(previous))) entry.ordered = false;
+      entry.tasks.push(task);
+    }
   }
   const layout = {rows, ...(unassigned === undefined ? {} : {unassigned})};
   schedule.resourceLayout = layout;
   return layout;
+}
+
+function firstVisibleResourceTask(row: ResourceRow, start: number): number {
+  // A monotonic end index can seek past expired tasks without changing their
+  // input order, which also defines the paint and hit order for overlaps.
+  if (!row.ordered) return 0;
+  let low = 0, high = row.tasks.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (endOf(row.tasks[mid]!) < start) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+function resourceIntervals(tasks: readonly PlanGanttTaskSummary[]): ResourceIntervals {
+  const byStart = Uint32Array.from(tasks, (_, index) => index);
+  byStart.sort((a, b) => tasks[a]!.start! - tasks[b]!.start!);
+  const leaf = 2 ** Math.ceil(Math.log2(tasks.length));
+  const latestEnd = new Float64Array(leaf * 2);
+  for (let i = 0; i < leaf; i++) latestEnd[leaf + i] = i < byStart.length ? endOf(tasks[byStart[i]!]!) : -Infinity;
+  for (let i = leaf - 1; i > 0; i--) latestEnd[i] = Math.max(latestEnd[i * 2]!, latestEnd[i * 2 + 1]!);
+  return {byStart, latestEnd, leaf};
+}
+
+function visibleUnorderedTasks(row: ResourceRow, min: number, max: number): readonly number[] {
+  const {byStart, latestEnd, leaf} = row.intervals ??= resourceIntervals(row.tasks);
+  const matches: number[] = [];
+  function collect(node: number, first: number, span: number): void {
+    if (first >= byStart.length || latestEnd[node]! < min || row.tasks[byStart[first]!]!.start! > max) return;
+    if (span === 1) {
+      matches.push(byStart[first]!);
+      return;
+    }
+    const half = span / 2;
+    collect(node * 2, first, half);
+    collect(node * 2 + 1, first + half, half);
+  }
+  collect(1, 0, leaf);
+  // Painting, hit priority and keyboard order follow the original task order.
+  return matches.sort((a, b) => a - b);
 }
 
 type Anchors = Readonly<{start?: GanttAnchor; finish?: GanttAnchor}>;
@@ -331,10 +386,13 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions, taskL
     const paint = spec.color === undefined ? defaultPalette('light', false).series[0]! : color(spec.color, 'spec.color');
     const {gantt, capacity: _capacity, ...temporal} = inputOptions;
     const options = temporalOptions(temporal, axis, SERIES_IDS);
-    const layout = record(gantt === undefined ? {} : gantt, ['firstRow', 'rowHeight', 'groupBy', 'connectors', 'orientation'], [], 'options.gantt');
+    const layout = record(gantt === undefined ? {} : gantt, ['firstRow', 'rowHeight', 'barHeightRatio', 'groupBy', 'connectors', 'orientation'], [], 'options.gantt');
     const connectors = layout.connectors === undefined ? undefined : ganttConnectorOptions(layout.connectors, 'options.gantt.connectors');
     const vertical = layout.orientation !== undefined && choice(layout.orientation, ['horizontal', 'vertical'], 'options.gantt.orientation') === 'vertical';
     const rowHeight = layout.rowHeight === undefined ? 24 : number(layout.rowHeight, 'options.gantt.rowHeight', 16, 96);
+    const rawBarHeight = layout.barHeightRatio;
+    const barHeightRatio = rawBarHeight === 'auto' ? 1 : rawBarHeight === undefined ? undefined
+      : number(rawBarHeight, 'options.gantt.barHeightRatio', .1, 1);
     const requested = layout.firstRow === undefined ? 0 : number(layout.firstRow, 'options.gantt.firstRow', 0, 100000);
     if (!Number.isInteger(requested)) fail('options.gantt.firstRow', 'BAD_ROW_INDEX');
     const schedule = prepareSchedule(spec.tasks, axis, taskLimit);
@@ -360,14 +418,17 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions, taskL
     // Rows are already distinct and strictly ordered. Their centers are an
     // evenly spaced band scale with half a step of padding on each edge.
     const rowSpan = plot.y + plot.height - plot.y;
-    const bandWidth = count ? rowSpan / count * (1 - ROW_GAP_RATIO) : 0;
-    const height = Math.min(32, bandWidth * .8);
+    const rowSize = count ? rowSpan / count : 0;
+    const bandWidth = barHeightRatio === undefined ? rowSize * (1 - ROW_GAP_RATIO) : rowSize;
+    const height = barHeightRatio === undefined ? Math.min(32, bandWidth * .8) : rowSize * barHeightRatio;
 
     const observations: PlanGanttFrame['observations'][number][] = [];
     const commands: PlanCommand[] = [], nodeCommands: PlanCommand[] = [], bars: PlanBar[] = [];
     const anchors = schedule.dependencyCount && count ? new Map<string, Anchors>() : undefined;
     const direction = axis.reversed ? -1 : 1;
     const [min, max] = projection.domain;
+    const [dataStart, dataEnd] = schedule.extent;
+    const narrowWindow = dataStart !== undefined && dataEnd !== undefined && (max - min) * 2 < dataEnd - dataStart;
     const inside = (value: number) => value >= min && value <= max;
     const clipX = (x: number) => Math.max(plot.x, Math.min(plot.x + plot.width, x));
     const yLabels: {id: string; y: number; label: string}[] = [];
@@ -415,8 +476,17 @@ export function planGantt(input: PlanGanttSpec, inputOptions: PlanOptions, taskL
       const resource = resourceRows?.[index];
       const label = resource ?? schedule.rows[index]!;
       yLabels.push({id: label.id, y, label: label.label});
-      if (resource) for (const task of resource.tasks) projectTask(task, resource, y);
-      else projectTask(schedule.rows[index]!, label, y);
+      if (resource) {
+        if (!resource.ordered && narrowWindow && resource.tasks.length >= 512) {
+          for (const i of visibleUnorderedTasks(resource, min, max)) projectTask(resource.tasks[i]!, resource, y);
+        } else {
+          for (let i = firstVisibleResourceTask(resource, min); i < resource.tasks.length; i++) {
+            const task = resource.tasks[i]!;
+            if (resource.ordered && task.start! > max) break;
+            projectTask(task, resource, y);
+          }
+        }
+      } else projectTask(schedule.rows[index]!, label, y);
     }
     const ganttDependencies: PlanGanttDependency[] = [];
     if (anchors) {

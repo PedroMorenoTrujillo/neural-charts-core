@@ -44,13 +44,19 @@ export function planOwnedCartesianChart(value:PlanSpec,options:PlanOptions):Plan
 function planCartesian(value:PlanSpec,options:PlanOptions,owned:boolean):PlanResult {
   try {
     const ownedOptions=owned?options:ownPlanInput(options) as PlanOptions;
-    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(k=>!['width','height','hiddenSeriesIds','stacking','stackGroups','viewport','references','referenceBands','scales','capacity'].includes(k)))return invalidPlan('UNKNOWN_OPTION','options');
+    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(k=>!['width','height','hiddenSeriesIds','stacking','stackGroups','centerGap','viewport','references','referenceBands','scales','capacity'].includes(k)))return invalidPlan('UNKNOWN_OPTION','options');
     const capacity=planCapacity(ownedOptions.capacity),spec=owned?value:ownPlanInput(value,capacity) as PlanSpec,{width,height}=ownedOptions,hidden=ownedOptions.hiddenSeriesIds??[];
     if(!Number.isFinite(width)||!Number.isFinite(height)||width<64||height<64||width>10000||height>10000)return invalidPlan('BAD_VIEWPORT','options');
     const seriesLimit = planSeriesLimit(spec?.family, ownedOptions.stacking);
     if(!Array.isArray(hidden)||hidden.length>seriesLimit||hidden.some(id=>typeof id!=='string'||!id||id.length>256)||new Set(hidden).size!==hidden.length)return invalidPlan('BAD_VISIBILITY','options.hiddenSeriesIds');
     if(!spec||!['line','area','areaspline','spline','column'].includes(spec.family))return invalidPlan('UNSUPPORTED_FAMILY','family');
     if(spec.family!=='line'&&spec.family!=='area'&&spec.family!=='areaspline'&&spec.family!=='spline'&&spec.family!=='column')return invalidPlan('UNSUPPORTED_FAMILY','family');
+    if (ownedOptions.centerGap !== undefined) {
+      if (!Number.isFinite(ownedOptions.centerGap) || ownedOptions.centerGap < 0) return invalidPlan('BAD_CENTER_GAP', 'options.centerGap');
+      if (spec.family !== 'column' || spec.orientation !== 'horizontal' || !ownedOptions.stacking || ownedOptions.stackGroups || ownedOptions.scales) {
+        return invalidPlan('CENTER_GAP_REQUIRES_HORIZONTAL_STACK', 'options.centerGap');
+      }
+    }
     if(ownedOptions.scales)return planLogarithmic(spec,ownedOptions);
     const checkedBands=validatePlanReferenceBands(ownedOptions.referenceBands,spec);if(checkedBands.status==='invalid')return checkedBands;
     const checkedReferences=validatePlanReferences(ownedOptions.references,spec);if(checkedReferences.status==='invalid')return checkedReferences;const references=checkedReferences.value;
@@ -129,7 +135,7 @@ function planCartesian(value:PlanSpec,options:PlanOptions,owned:boolean):PlanRes
     const view=prepared.value,scoped=withViewportDomains({x:null,y:ticks.value.domain},view);
     if(view?.value.y){ticks=selectNumericTicks(scoped.y!,{nice:false,targetCount:input.axes.y.ticks?.targetCount??5});if(ticks.status==='invalid')return ticks;}
     const window=view?.value.x?viewportCategoryWindow(view.value.x)??undefined:undefined;
-    const stacked=stacking?projectStacked(data,state,plot,ticks.value.domain,stacking,window):null;
+    const stacked=stacking?projectStacked(data,state,plot,ticks.value.domain,stacking,window,ownedOptions.centerGap):null;
     const projected=stacked??projectColumn(data,state,plot,ticks.value.domain,window);if(projected.status==='invalid')return projected;
     const p=projected.value,series:PlanSeries[]=[],observations:PlanObservation[]=[];
     if(stacked?.status==='ok'&&stacking==='percent')for(const category of stacked.value.stack.categories.values()){

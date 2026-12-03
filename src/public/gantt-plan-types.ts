@@ -80,6 +80,8 @@ export interface PlanGanttDependency {
 /** Vertical row selection. The renderer supplies the first visible row when scrolling. */
 export interface PlanGanttOptions {
   readonly rowHeight?: number;
+  /** Use auto to fill the row, or set a fraction from 0.1 to 1. */
+  readonly barHeightRatio?: 'auto' | number;
   readonly firstRow?: number;
   /** Use one row per task or share rows by resource. Defaults to resource when declared. */
   readonly groupBy?: 'task' | 'resource';
