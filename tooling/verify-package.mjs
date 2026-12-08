@@ -65,8 +65,10 @@ mkdirSync(consumer);
 writeFileSync(path.join(consumer, 'package.json'), JSON.stringify({private: true, type: 'module'}));
 run(npm, ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', '--cache', path.join(staging, 'cache'), path.join(staging, packed.filename)], consumer);
 
-const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
-const examples = [...readme.matchAll(/```ts\n([\s\S]*?)\n```/g)].map(match => match[1]);
+const reference = readFileSync(path.join(root, 'docs/core-reference.md'), 'utf8');
+const examples = [...new Set(
+  [readme, reference].flatMap(source => [...source.matchAll(/```ts\n([\s\S]*?)\n```/g)].map(match => match[1])),
+)];
 // The union-shape excerpt explains a return type; the other examples must compile.
 examples.filter(source => source.includes('import ')).forEach((source, index) => writeFileSync(path.join(consumer, 'example-' + index + '.ts'), source));
 writeFileSync(path.join(consumer, 'example-pictorial-api.ts'), `
