@@ -6,10 +6,10 @@ Framework-independent chart planning engine. It calculates layout, domains, scal
 
 ## Quick start
 
-Use Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations.
+Version 0.1.8 requires Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations.
 
 ```sh
-npm install @neural-charts/core
+npm install @neural-charts/core@0.1.8
 ```
 
 Call `planChart` with domain data and the available size. The result gives the renderer a frame or a validation diagnostic.
@@ -65,7 +65,7 @@ Motor de planificación de gráficas independiente del framework. Calcula escala
 Usa Node.js 22 o posterior.
 
 ```sh
-npm install @neural-charts/core
+npm install @neural-charts/core@0.1.8
 ```
 
 En el [ejemplo anterior](#quick-start), `planChart` recibe los datos de una serie y el tamaño disponible. Si los datos son válidos, el resultado contiene el plan que dibuja el renderer. Si hay un error de validación, contiene un diagnóstico que la aplicación puede mostrar. Conserva los identificadores al actualizar la serie y usa `null` para una medición ausente.
