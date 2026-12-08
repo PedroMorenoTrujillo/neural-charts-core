@@ -7,6 +7,9 @@ import ts from 'typescript';
 import {packedMetadata} from './pack-metadata.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
+assert.ok(readme.length < 65_536, 'The npm README must fit in the registry metadata');
+assert.match(readme, /^## Español$/m);
 const staging = path.join(root, 'work/package-check');
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const run = (command, args, cwd = root) => execFileSync(command, args, {
