@@ -60,4 +60,37 @@ X navigation uses the shared category window. A Y viewport is expressed in **pri
 
 A normal Y reference uses the primary scale. Add `yAxis:'secondary'` to a numeric Y reference to target the secondary scale. The projected reference then carries `valueAxis:'secondary'`. A secondary reference on X, on a different family or without a declared secondary axis is rejected. Out-of-window references do not expand domains; unavailable domains do not invent a line.
 
-These are two linear value axes sharing category X. They do not imply arbitrary per-series axes, logarithmic transforms, mixed stacking, pie overlays or independently moving viewports.
+### Additional Y scales
+
+Declare `axes.additionalY` for explicitly named linear scales. Each entry supplies an `id`, a linear `axis` definition and an optional `side` for the renderer. The default side is `right`. Use the same ID in a series' `yAxis`. The identifiers `primary` and `secondary` are reserved. Each declared scale needs at least one source series, including a series that happens to be hidden. A mixed chart accepts up to 16 series in total.
+
+```ts
+import {planChart, type PlanMixedSpec} from '@neural-charts/core';
+
+const weather: PlanMixedSpec = {
+  family: 'mixed',
+  title: 'Station readings',
+  axes: {
+    x: {type: 'category', values: [{id: 'mon', label: 'Monday'}, {id: 'tue', label: 'Tuesday'}]},
+    y: {type: 'linear', domain: [0, 40], title: 'mm'},
+    secondaryY: {type: 'linear', domain: [0, 30], title: '°C'},
+    additionalY: [{id: 'pressure', side: 'left', axis: {type: 'linear', domain: [900, 1100], title: 'hPa'}}],
+  },
+  series: [
+    {type: 'column', id: 'rain', name: 'Rain', data: [{id: 'rain-mon', x: 'mon', y: 12}]},
+    {type: 'line', id: 'temp', name: 'Temperature', yAxis: 'secondary', data: [{id: 'temp-mon', x: 'mon', y: 22}]},
+    {type: 'line', id: 'sea-level', name: 'Pressure', yAxis: 'pressure', data: [{id: 'pressure-mon', x: 'mon', y: 1015}]},
+  ],
+};
+
+const result = planChart(weather, {
+  width: 720,
+  height: 360,
+  references: [{id: 'standard-pressure', axis: 'y', value: 1013.25, valueAxisId: 'pressure'}],
+  referenceBands: [{id: 'nominal-pressure', axis: 'y', from: 1000, to: 1030, valueAxisId: 'pressure'}],
+});
+```
+
+`frame.additionalYAxes` lists each additional scale in declaration order. It exposes its title, side, member series IDs, full domain, displayed domain, reversal and projected grid ticks. An original observation on one of these axes carries `valueAxisId`. Reference lines and bands use the same property for the supplied and projected value axis. The primary and secondary scales retain their existing fields and unit ownership. Reserve room for scale labels and titles in the renderer.
+
+All value scales share a category X and a viewport. A Y zoom stated in primary units applies the same screen fraction to each declared scale, including reversed scales. A chart using this option supports the mixed scalar series types line, area and column, with linear value scales. Interval combinations and logarithmic scales use their existing contracts.

@@ -7,13 +7,14 @@ import { projectLine, type LineProjection, type ProjectedPoint } from '../line/g
 import { buildHitIndex, pickPoint, type HitIndex, type HitTarget } from '../line/hit-index.js';
 import { pointKey } from '../line/normalize.js';
 import { projectColumn, pickColumn, type ColumnProjection } from '../column/geometry.js';
+import type {ColumnPlacement} from '../column/placement.js';
 import { invalid, ok } from '../internal/diagnostics.js';
 export type MixedProjection<T> = Readonly<{ plot: AxesPlan['plot']; line: LineProjection<T>; column: ColumnProjection<T> | null; index: HitIndex<T>; pointIndex: HitIndex<T>; areaIndex: HitIndex<T>; data: MixedData<T>; frame: MixedCategoryFrame | null }>;
-export function projectMixed<T>(data: MixedData<T>, state: ChartState, axes: AxesPlan, frame: MixedCategoryFrame | null, window?: ChartCategoryWindow, columnOverride?: ColumnProjection<T>, preserveZero = false): ChartResult<MixedProjection<T>> {
+export function projectMixed<T>(data: MixedData<T>, state: ChartState, axes: AxesPlan, frame: MixedCategoryFrame | null, window?: ChartCategoryWindow, columnOverride?: ColumnProjection<T>, preserveZero = false, placement?:ColumnPlacement): ChartResult<MixedProjection<T>> {
   if (axes.tooSmall) { const line = { plot: axes.plot, series: [], mapX: axes.mapX, mapY: axes.mapY }, index = buildHitIndex<T>(line, () => 0); return ok({ plot: axes.plot, line, column: null, index, pointIndex: index, areaIndex: index, data, frame: null }); }
   if (!frame || !axes.y.domain) return invalid('INTERNAL_INVARIANT', 'MISSING_MIXED_FRAME', 'plot');
   const projected = projectLine(data.line, state, axes.plot, null, axes.y.domain, { mapX: axes.mapX, mapY: axes.mapY }); if (projected.status === 'invalid') return projected;
-  const domain = axes.y.domain, columns = columnOverride ? ok(columnOverride) : projectColumn(data.column, state, axes.plot, domain, window, { bands: frame.bands, mapValue: value => axes.mapY(Math.max(domain[0], Math.min(domain[1], value))) }); if (columns.status === 'invalid') return columns;
+  const domain = axes.y.domain, columns = columnOverride ? ok(columnOverride) : projectColumn(data.column, state, axes.plot, domain, window, { bands: frame.bands, mapValue: value => axes.mapY(Math.max(domain[0], Math.min(domain[1], value))) },placement); if (columns.status === 'invalid') return columns;
   // One navigable index preserves the consumer's series order. Column anchors
   // are the actual grouped rectangles, not the common category center.
   const line = projected.value;

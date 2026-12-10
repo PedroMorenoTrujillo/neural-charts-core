@@ -18,10 +18,12 @@ export function validatePlanReferenceBands(input:unknown,spec:PlanSpec):ChartRes
   const axes={x:contract(spec.axes?.x),y:contract(spec.axes?.y)},ids=new Set<string>(),output:PlanReferenceBand[]=[];
   for(const [index,raw]of input.entries()){
     const path='options.referenceBands['+index+']';
-    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(key=>!['id','axis','from','to','valueAxis'].includes(key)))return invalid('INVALID_CONFIG','BAD_REFERENCE_BAND',path);
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(key=>!['id','axis','from','to','valueAxis','valueAxisId'].includes(key)))return invalid('INVALID_CONFIG','BAD_REFERENCE_BAND',path);
     if(typeof raw.id!=='string'||ids.has(raw.id))return invalid('INVALID_CONFIG','BAD_REFERENCE_BAND_ID',path+'.id');
     ids.add(raw.id);
-    if(Object.hasOwn(raw,'valueAxis')&&(raw.valueAxis!=='secondary'||raw.axis!=='y'||spec.family!=='mixed'||!spec.axes.secondaryY))return invalid('INVALID_CONFIG','BAD_SECONDARY_REFERENCE_BAND',path+'.valueAxis');
+    if(Object.hasOwn(raw,'valueAxis')&&(raw.valueAxis!=='secondary'||raw.axis!=='y'||spec.family!=='mixed'||!spec.axes?.secondaryY))return invalid('INVALID_CONFIG','BAD_SECONDARY_REFERENCE_BAND',path+'.valueAxis');
+    const valueAxisId=raw.valueAxisId;
+    if(Object.hasOwn(raw,'valueAxisId')&&(raw.axis!=='y'||Object.hasOwn(raw,'valueAxis')||typeof valueAxisId!=='string'||spec.family!=='mixed'||!Array.isArray(spec.axes?.additionalY)||!spec.axes.additionalY.some(axis=>axis?.id===valueAxisId)))return invalid('INVALID_CONFIG','BAD_ADDITIONAL_Y_REFERENCE_BAND',path+'.valueAxisId');
     // The frozen validator's 16-band contract is unchanged. Validate each of
     // this seam's at most 32 intervals, enforcing global IDs above.
     const checked=validateReferenceBands([{id:raw.id,axis:raw.axis,from:raw.from,to:raw.to}],axes);
@@ -29,7 +31,7 @@ export function validatePlanReferenceBands(input:unknown,spec:PlanSpec):ChartRes
     const band=checked.value[0]!;
     if(band.axis==='x'&&typeof band.from==='string'&&typeof band.to==='string')output.push({id:band.id,axis:'x',from:band.from,to:band.to});
     else if(band.axis==='x'&&typeof band.from==='number'&&typeof band.to==='number')output.push({id:band.id,axis:'x',from:band.from,to:band.to});
-    else if(band.axis==='y'&&typeof band.from==='number'&&typeof band.to==='number')output.push({id:band.id,axis:'y',from:band.from,to:band.to,...(raw.valueAxis==='secondary'?{valueAxis:'secondary' as const}:{})});
+    else if(band.axis==='y'&&typeof band.from==='number'&&typeof band.to==='number')output.push({id:band.id,axis:'y',from:band.from,to:band.to,...(raw.valueAxis==='secondary'?{valueAxis:'secondary' as const}:typeof valueAxisId==='string'?{valueAxisId}:{})});
     else return invalid('INVALID_CONFIG','BAD_REFERENCE_BAND',path);
   }
   return ok(output);
@@ -63,10 +65,12 @@ export function withPlanReferenceBands(frame:PlanFrame,bands:readonly PlanRefere
   const axes=context?bandAxes(context):undefined;
   const projected:readonly PlanProjectedReferenceBand[]=bands.map(band=>{
     if(!context||!axes)return {...band,status:'unavailable' as const};
-    const secondary=band.axis==='y'&&band.valueAxis==='secondary';
-    const axis=secondary?context.secondaryY?{type:'linear' as const,dimension:'y' as const,...context.secondaryY}:undefined:axes[band.axis];
+    const secondary=band.axis==='y'&&band.valueAxis==='secondary',extra=band.valueAxisId!==undefined;
+    const valueAxis=secondary?context.secondaryY:extra?context.additionalY?.get(band.valueAxisId!):undefined;
+    const independent=secondary||extra;
+    const axis=independent?valueAxis?{type:'linear' as const,dimension:'y' as const,...valueAxis}:undefined:axes[band.axis];
     if(!axis||axis.type!=='category'&&!axis.domain)return {...band,status:'unavailable' as const};
-    const checked=projectReferenceBands([band],context.plot,secondary?{...axes,y:axis}:axes);
+    const checked=projectReferenceBands([band],context.plot,independent?{...axes,y:axis}:axes);
     if(checked.status==='invalid')return {...band,status:'unavailable' as const};
     const box=checked.value[0]?.box;
     return box?{...band,status:'visible' as const,box}:{...band,status:'outside' as const};

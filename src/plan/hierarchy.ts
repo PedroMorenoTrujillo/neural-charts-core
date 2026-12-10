@@ -10,6 +10,7 @@ import type {CubicSegment} from '../spline/interpolate.js';
 import {validateTreemap} from '../treemap/validate.js';
 import {preparePlanViewport,planViewportState} from './viewport.js';
 import {freezePlan} from './input.js';
+import {organizationTracks} from './organization-layout.js';
 import type {PlanAnnotation,PlanBar,PlanCircle,PlanCommand,PlanNodeGraphSpec,PlanObservation,PlanOptions,PlanResult,PlanSeries,PlanSunburstSpec} from '../public/plan-types.js';
 
 type Vertex=Readonly<{x:number;y:number}>;
@@ -44,6 +45,12 @@ function connector(curve:CubicSegment,plot:Plot,commands:PlanCommand[]):void{
     if(commands.length>1000000)fail('links','RESOURCE_LIMIT');
   }
 }
+function routedConnector(points:readonly Vertex[],plot:Plot,commands:PlanCommand[]):void{
+  for(let i=1;i<points.length;i++){
+    const segment=clip(points[i-1]!,points[i]!,plot);
+    if(segment)commands.push({type:'M',...segment[0]},{type:'L',...segment[1]});
+  }
+}
 
 export function planHierarchy(spec:PlanSunburstSpec|PlanNodeGraphSpec,options:PlanOptions):PlanResult{
   try{
@@ -52,8 +59,12 @@ export function planHierarchy(spec:PlanSunburstSpec|PlanNodeGraphSpec,options:Pl
     const input=record(spec,family==='sunburst'?['family','title','description','root']:['family','title','description','nodes','links','groups'],['family','title',...(family==='sunburst'?['root']:['nodes','links'])],'spec');
     const {title,description}=readPlanTitle(input);
     const opts=record(options,['width','height','hiddenSeriesIds','stacking','viewport','references','hierarchy'],['width','height'],'options'),{width,height}=readPlotSize(opts),plot={x:16,y:14,width:width-32,height:height-28};
-    const layout=Object.hasOwn(opts,'hierarchy')?record(opts.hierarchy,['orientation'],[],'options.hierarchy'):{};
+    const layout=Object.hasOwn(opts,'hierarchy')?record(opts.hierarchy,['orientation','treeNodes','organizationChildren'],[],'options.hierarchy'):{};
     const horizontal=Object.hasOwn(layout,'orientation')?choice(layout.orientation,['horizontal','vertical'],'options.hierarchy.orientation')==='horizontal':false;
+    if(layout.treeNodes!==undefined&&family!=='treegraph')fail('options.hierarchy.treeNodes','TREE_NODE_SHAPE_REQUIRES_TREEGRAPH');
+    if(layout.organizationChildren!==undefined&&family!=='organization')fail('options.hierarchy.organizationChildren','CHILD_LAYOUT_REQUIRES_ORGANIZATION');
+    const treeNodes=layout.treeNodes===undefined?'circle':choice(layout.treeNodes,['circle','box'],'options.hierarchy.treeNodes');
+    const organizationChildren=layout.organizationChildren===undefined?'row':choice(layout.organizationChildren,['row','hanging'],'options.hierarchy.organizationChildren');
     if(Object.hasOwn(opts,'stacking')||Object.hasOwn(opts,'references'))fail('options','UNSUPPORTED_HIERARCHY_OPTION');
     const hidden=Object.hasOwn(opts,'hiddenSeriesIds')?array(opts.hiddenSeriesIds,15,'options.hiddenSeriesIds').map((id,i)=>text(id,'options.hiddenSeriesIds['+i+']',128)):[];if(new Set(hidden).size!==hidden.length)fail('options.hiddenSeriesIds','BAD_VISIBILITY');
     const palette=defaultPalette('light',false).series;
@@ -94,7 +105,17 @@ export function planHierarchy(spec:PlanSunburstSpec|PlanNodeGraphSpec,options:Pl
     }
     const groups=new Map<string,{id:string;label:string}>();
     if(Object.hasOwn(input,'groups'))for(const [i,raw]of array(input.groups,15,'groups').entries()){const p='groups['+i+']',g=record(raw,['id','label'],['id','label'],p),id=text(g.id,p+'.id',128);if(id==='links'||groups.has(id))fail(p+'.id','BAD_GROUP_ID');groups.set(id,{id,label:text(g.label,p+'.label',256)});}
-    const nodeIds=new Set<string>(),nodes=array(input.nodes,128,'nodes').map((raw,i)=>{const p='nodes['+i+']',n=record(raw,['id','label','groupId'],['id','label'],p),id=text(n.id,p+'.id',128);if(nodeIds.has(id))fail(p+'.id','DUPLICATE_NODE_ID');nodeIds.add(id);const groupId=Object.hasOwn(n,'groupId')?text(n.groupId,p+'.groupId',128):'nodes';if(groupId==='links'||groupId!=='nodes'&&!groups.has(groupId))fail(p+'.groupId','UNKNOWN_GROUP');return {id,label:text(n.label,p+'.label',256),groupId,index:i};});
+    const nodeIds=new Set<string>(),nodeFields=['id','label','groupId',family==='treegraph'?'shape':'childrenLayout'];
+    const nodes=array(input.nodes,128,'nodes').map((raw,i)=>{
+      const p='nodes['+i+']',n=record(raw,nodeFields,['id','label'],p),id=text(n.id,p+'.id',128);
+      if(nodeIds.has(id))fail(p+'.id','DUPLICATE_NODE_ID');
+      nodeIds.add(id);
+      const groupId=Object.hasOwn(n,'groupId')?text(n.groupId,p+'.groupId',128):'nodes';
+      if(groupId==='links'||groupId!=='nodes'&&!groups.has(groupId))fail(p+'.groupId','UNKNOWN_GROUP');
+      const shape=n.shape===undefined?treeNodes:choice(n.shape,['circle','box'],p+'.shape');
+      const childrenLayout=n.childrenLayout===undefined?organizationChildren:choice(n.childrenLayout,['row','hanging'],p+'.childrenLayout');
+      return {id,label:text(n.label,p+'.label',256),groupId,index:i,shape,childrenLayout};
+    });
     if(nodes.some(n=>n.groupId==='nodes')&&!groups.has('nodes'))groups.set('nodes',{id:'nodes',label:'Nodes'});if(groups.size>15)fail('groups','GRAPH_GROUP_LIMIT');
     if(hidden.some(id=>!groups.has(id)))fail('options.hiddenSeriesIds','UNKNOWN_SERIES');
     const linkIds=new Set<string>(),pairs=new Set<string>(),links=array(input.links,512,'links').map((raw,i)=>{const p='links['+i+']',l=record(raw,['id','from','to'],['id','from','to'],p),id=text(l.id,p+'.id',128),from=text(l.from,p+'.from',128),to=text(l.to,p+'.to',128),pair=JSON.stringify([from,to]);if(linkIds.has(id)||pairs.has(pair)||from===to||!nodeIds.has(from)||!nodeIds.has(to))fail(p,'BAD_GRAPH_LINK');linkIds.add(id);pairs.add(pair);return {id,from,to};});
@@ -109,10 +130,15 @@ export function planHierarchy(spec:PlanSunburstSpec|PlanNodeGraphSpec,options:Pl
     topology(nodes,links); // Hidden groups never make invalid source topology valid.
     const visible=nodes.filter(n=>!hidden.includes(n.groupId)),visibleIds=new Set(visible.map(n=>n.id)),edges=links.filter(l=>visibleIds.has(l.from)&&visibleIds.has(l.to)),graph=topology(visible,edges),positions=new Map<string,Vertex>();
     const maxDepth=Math.max(0,...graph.depth.values());
+    const tracks=family==='organization'&&visible.some(node=>node.childrenLayout==='hanging')
+      ?organizationTracks(graph.order,graph.incoming,graph.outgoing,id=>graph.byId.get(id)!.childrenLayout)
+      :undefined;
     if(family==='treegraph'){
       let leaf=0;const roots=visible.filter(n=>graph.incoming.get(n.id)!.length===0),post:string[]=[],pending=roots.map(n=>n.id).reverse();while(pending.length){const id=pending.pop()!;post.push(id);const children=graph.outgoing.get(id)!;for(let i=children.length-1;i>=0;i--)pending.push(children[i]!);}
       const leafX=new Map<string,number>();for(const id of post)if(graph.outgoing.get(id)!.length===0)leafX.set(id,leaf++ + .5);
       for(let i=post.length-1;i>=0;i--){const id=post[i]!,children=graph.outgoing.get(id)!,x=children.length?(positions.get(children[0]!)!.x+positions.get(children[children.length-1]!)!.x)/2:leafX.get(id)!/Math.max(1,leaf);positions.set(id,{x,y:(graph.depth.get(id)!+.5)/(maxDepth+1)});}
+    }else if(tracks){
+      for(const [id,p] of tracks.positions)positions.set(id,p);
     }else{
       const rows=Array.from({length:maxDepth+1},()=>[] as typeof visible);for(const n of visible)rows[graph.depth.get(n.id)!]!.push(n);
       const assign=()=>{for(const row of rows)for(const [i,n]of row.entries())positions.set(n.id,{x:(i+1)/(row.length+1),y:(graph.depth.get(n.id)!+.5)/(maxDepth+1)});};assign();
@@ -123,28 +149,53 @@ export function planHierarchy(spec:PlanSunburstSpec|PlanNodeGraphSpec,options:Pl
     const axes={x:{type:'linear' as const,domain:[0,1] as const,nice:false},y:{type:'linear' as const,domain:[0,1] as const,nice:false,reversed:true}},domains={x:[0,1] as const,y:[0,1] as const},prepared=preparePlanViewport(axes,domains,config);if(prepared.status==='invalid')return prepared;
     const view=prepared.value,displayed=withViewportDomains(domains,view),xScale=createLinearScale(displayed.x!,[plot.x,plot.x+plot.width],false),yScale=createLinearScale(displayed.y!,[plot.y,plot.y+plot.height],false);if(xScale.status==='invalid')return xScale;if(yScale.status==='invalid')return yScale;
     const map=(id:string):Vertex=>{const p=positions.get(id)!,x=xScale.value.map(p.x),y=yScale.value.map(p.y);if(x===null||y===null)fail('options.viewport','UNREPRESENTABLE_GRAPH_GEOMETRY');return {x,y};};
-    const pixels=new Map(visible.map(n=>[n.id,map(n.id)])),rows=new Map<number,number[]>();for(const n of visible){const p=pixels.get(n.id)!;if(p.x>=plot.x-96&&p.x<=plot.x+plot.width+96&&p.y>=plot.y-32&&p.y<=plot.y+plot.height+32){const rank=graph.depth.get(n.id)!,row=rows.get(rank)??[];row.push(horizontal?p.y:p.x);rows.set(rank,row);}}
+    const pixels=new Map(visible.map(n=>[n.id,map(n.id)])),rows=new Map<number,number[]>();for(const n of visible){const p=pixels.get(n.id)!;if(p.x>=plot.x-96&&p.x<=plot.x+plot.width+96&&p.y>=plot.y-32&&p.y<=plot.y+plot.height+32){const rank=tracks?.layoutRanks.get(n.id)??graph.depth.get(n.id)!,row=rows.get(rank)??[];row.push(horizontal?p.y:p.x);rows.set(rank,row);}}
     let horizontalGap=Infinity;for(const row of rows.values()){row.sort((a,b)=>a-b);for(let i=1;i<row.length;i++)horizontalGap=Math.min(horizontalGap,row[i]!-row[i-1]!);}
-    const rankGap=horizontal?plot.width/(maxDepth+1)/(displayed.x![1]-displayed.x![0]):plot.height/(maxDepth+1)/(displayed.y![1]-displayed.y![0]);
+    if(tracks){
+      const physicalWidth=horizontal?plot.height/(displayed.y![1]-displayed.y![0]):plot.width/(displayed.x![1]-displayed.x![0]);
+      horizontalGap=Math.min(horizontalGap,physicalWidth/tracks.lanes);
+    }
+    const ranks=tracks?.ranks??maxDepth+1;
+    const rankGap=horizontal?plot.width/ranks/(displayed.x![1]-displayed.x![0]):plot.height/ranks/(displayed.y![1]-displayed.y![0]);
     const radius=Math.min(12,plot.width/3,plot.height/3,horizontalGap/3,rankGap/3),boxWidth=Math.min(96,plot.width*.78,horizontal?rankGap*.6:horizontalGap*.78),boxHeight=Math.min(32,plot.height*.6,horizontal?horizontalGap*.78:rankGap*.6);
     if(!(radius>0)||!(boxWidth>0)||!(boxHeight>0))fail('options.viewport','UNREPRESENTABLE_GRAPH_GEOMETRY');
+    const isBox=(id:string)=>family==='organization'||graph.byId.get(id)!.shape==='box';
     const linkCommands:PlanCommand[]=[];
-    for(const l of edges){const from=pixels.get(l.from)!,to=pixels.get(l.to)!,offset=family==='treegraph'?radius:horizontal?boxWidth/2:boxHeight/2,start=horizontal?{x:from.x+offset,y:from.y}:{x:from.x,y:from.y+offset},end=horizontal?{x:to.x-offset,y:to.y}:{x:to.x,y:to.y-offset},middle=horizontal?start.x/2+end.x/2:start.y/2+end.y/2,first=horizontal?{x:middle,y:start.y}:{x:start.x,y:middle},last=horizontal?{x:middle,y:end.y}:{x:end.x,y:middle};
+    for(const l of edges){
+      const from=pixels.get(l.from)!,to=pixels.get(l.to)!;
+      if(tracks?.hangingParents.get(l.to)===l.from){
+        const clearance=Math.min(12,horizontalGap*.07);
+        const start=horizontal?{x:from.x,y:from.y-boxHeight/2}:{x:from.x-boxWidth/2,y:from.y};
+        const end=horizontal?{x:to.x,y:to.y-boxHeight/2}:{x:to.x-boxWidth/2,y:to.y};
+        const trunk=horizontal?Math.min(start.y,end.y)-clearance:Math.min(start.x,end.x)-clearance;
+        const first=horizontal?{x:start.x,y:trunk}:{x:trunk,y:start.y},last=horizontal?{x:end.x,y:trunk}:{x:trunk,y:end.y};
+        routedConnector([start,first,last,end],plot,linkCommands);
+        continue;
+      }
+      const direction=(horizontal?to.x>=from.x:to.y>=from.y)?1:-1;
+      const fromOffset=(isBox(l.from)?horizontal?boxWidth/2:boxHeight/2:radius)*direction;
+      const toOffset=(isBox(l.to)?horizontal?boxWidth/2:boxHeight/2:radius)*direction;
+      const start=horizontal?{x:from.x+fromOffset,y:from.y}:{x:from.x,y:from.y+fromOffset},end=horizontal?{x:to.x-toOffset,y:to.y}:{x:to.x,y:to.y-toOffset};
+      const middle=horizontal?start.x/2+end.x/2:start.y/2+end.y/2,first=horizontal?{x:middle,y:start.y}:{x:start.x,y:middle},last=horizontal?{x:middle,y:end.y}:{x:end.x,y:middle};
       if(family==='treegraph')connector({a:start,b:first,c:last,d:end},plot,linkCommands);
-      else{const points=[start,first,last,end];for(let i=1;i<points.length;i++){const segment=clip(points[i-1]!,points[i]!,plot);if(segment)linkCommands.push({type:'M',...segment[0]},{type:'L',...segment[1]});}}
+      else routedConnector([start,first,last,end],plot,linkCommands);
     }
     const legend=[...groups.values()].map((g,i)=>({id:g.id,name:g.label,color:palette[i%palette.length]!,visible:!hidden.includes(g.id)})),marks=new Map<string,{circles:PlanCircle[];bars:PlanBar[]}>(),observations:PlanObservation[]=[],annotations:PlanAnnotation[]=[];for(const g of legend)if(g.visible)marks.set(g.id,{circles:[],bars:[]});
     for(const n of visible){
       const p=pixels.get(n.id)!,group=legend.find(g=>g.id===n.groupId)!,paint=marks.get(n.groupId)!;let hit:PlanObservation['hit'];
       const anchor={x:Math.max(plot.x,Math.min(plot.x+plot.width,p.x)),y:Math.max(plot.y,Math.min(plot.y+plot.height,p.y))};
-      if(family==='treegraph'){if(Math.hypot(p.x-anchor.x,p.y-anchor.y)>=radius)continue;paint.circles.push({pointId:n.id,cx:p.x,cy:p.y,radius});hit={type:'circle',cx:p.x,cy:p.y,radius};}
+      const boxed=isBox(n.id);
+      if(!boxed){if(Math.hypot(p.x-anchor.x,p.y-anchor.y)>=radius)continue;paint.circles.push({pointId:n.id,cx:p.x,cy:p.y,radius});hit={type:'circle',cx:p.x,cy:p.y,radius};}
       else{const x=Math.max(plot.x,p.x-boxWidth/2),y=Math.max(plot.y,p.y-boxHeight/2),right=Math.min(plot.x+plot.width,p.x+boxWidth/2),bottom=Math.min(plot.y+plot.height,p.y+boxHeight/2);if(right<=x||bottom<=y)continue;paint.bars.push({pointId:n.id,x,y,width:right-x,height:bottom-y});hit={type:'polygon',vertices:[{x,y},{x:right,y},{x:right,y:bottom},{x,y:bottom}]};}
-      const incoming=graph.incoming.get(n.id)!.length,outgoing=graph.outgoing.get(n.id)!.length;observations.push({id:{seriesId:n.groupId,pointId:n.id},label:n.label,seriesName:group.name,value:incoming+outgoing,node:{incoming,outgoing,depth:graph.depth.get(n.id)!},x:anchor.x,y:anchor.y,color:group.color,hit});
-      const labelWidth=family==='organization'?boxWidth-8:Math.min(120,plot.width*.9,horizontal?rankGap*.9:horizontalGap*.9),labelHeight=16,labelY=family==='organization'?p.y:p.y+radius+11;
-      const rowGap=horizontal?horizontalGap:plot.height/(maxDepth+1)/(displayed.y![1]-displayed.y![0]);
-      if(annotations.length<64&&labelWidth>=32&&(family==='organization'?boxHeight>=20:rowGap>=radius*2+22)&&p.x-labelWidth/2>=plot.x&&p.x+labelWidth/2<=plot.x+plot.width&&labelY-labelHeight/2>=plot.y&&labelY+labelHeight/2<=plot.y+plot.height)annotations.push({x:p.x,y:labelY,text:boundedLabel(n.label,labelWidth),role:'label',box:{width:labelWidth,height:labelHeight,seriesId:n.groupId}});
+      const incoming=graph.incoming.get(n.id)!.length,outgoing=graph.outgoing.get(n.id)!.length;observations.push({id:{seriesId:n.groupId,pointId:n.id},label:n.label,seriesName:group.name,value:incoming+outgoing,node:{incoming,outgoing,depth:graph.depth.get(n.id)!,...(family==='treegraph'&&boxed?{shape:'box' as const}:{})},x:anchor.x,y:anchor.y,color:group.color,hit});
+      const labelWidth=boxed?boxWidth-8:Math.min(120,plot.width*.9,horizontal?rankGap*.9:horizontalGap*.9),labelHeight=16,labelY=boxed?p.y:p.y+radius+11;
+      const rowGap=horizontal?horizontalGap:rankGap;
+      if(annotations.length<64&&labelWidth>=32&&(boxed?boxHeight>=20:rowGap>=radius*2+22)&&p.x-labelWidth/2>=plot.x&&p.x+labelWidth/2<=plot.x+plot.width&&labelY-labelHeight/2>=plot.y&&labelY+labelHeight/2<=plot.y+plot.height)annotations.push({x:p.x,y:labelY,text:boundedLabel(n.label,labelWidth),role:'label',box:{width:labelWidth,height:labelHeight,seriesId:n.groupId,...(boxed?{pointId:n.id}:{})}});
     }
-    const series:PlanSeries[]=[...(linkCommands.length?[{id:'links',name:'Links',color:'#8190A5',commands:linkCommands}]:[]),...legend.filter(g=>g.visible).map(g=>({id:g.id,name:g.name,color:g.color,...(family==='treegraph'?{circles:marks.get(g.id)!.circles}:{bars:marks.get(g.id)!.bars})}))];
+    const series:PlanSeries[]=[...(linkCommands.length?[{id:'links',name:'Links',color:'#8190A5',commands:linkCommands}]:[]),...legend.filter(g=>g.visible).map(g=>{
+      const {bars,circles}=marks.get(g.id)!;
+      return {id:g.id,name:g.name,color:g.color,...(family==='treegraph'?{circles,...(bars.length?{bars}:{})}:{bars})};
+    })];
     return freezePlan({status:observations.length||linkCommands.length?'ok':'empty',frame:{schema:'nc-plan/1',family:family as 'treegraph'|'organization',title,description,unit:'Connections',width,height,legend,series,observations,annotations,grid:[],labels:[],viewport:planViewportState(view,{x:displayed.x,y:displayed.y},axes,plot)!}});
   }catch(error){return planningFailure(error);}
 }

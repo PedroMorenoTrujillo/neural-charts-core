@@ -14,4 +14,8 @@ Optional conventions preserve the existing defaults. Ichimoku's `cloudAlignment:
 
 Core implements the documented calculations directly. The private technical audit records the source inventory and the measured comparisons. Renderer ownership remains unchanged: measurement, labels, styles, input/gestures and DOM/resources belong to adapters.
 
+Financial overlays project up to six SMA, EMA or WMA averages onto supported price charts. Use `PlanFinancialOverlay.index` to select `open`, `high`, `low` or `close`. The default is `close`. Values and point IDs in each overlay retain the source session coordinates, including when a viewport or trading calendar is applied.
+
+Las capas financieras proyectan hasta seis medias SMA, EMA o WMA sobre los gráficos de precios compatibles. `PlanFinancialOverlay.index` selecciona `open`, `high`, `low` o `close`. El valor predeterminado es `close`. Los valores y los identificadores de la capa mantienen las coordenadas de las sesiones originales al aplicar un calendario o una ventana visible.
+
 Validation: tests/plan/financial.mjs exercises all56 families on source/zero/gapped data (168 planning cases), immutable source, finite geometry, public dispatch, original candle metadata, known moving-average/deviation/regression/RSI vectors and invalid OHLC. Full existing Core unit/property/plan tests pass in the isolated candidate. Further financial browser/visual/large-data gates belong to the consuming adapters and must not be inferred from these pure tests.

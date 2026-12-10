@@ -32,8 +32,9 @@ function domainOf(values:readonly (number|null)[]):readonly [number,number]|null
   return min===Infinity?null:[min,max];
 }
 /** Public entry must own JSON first. Never replace an original numeric value. */
-export function mapValueColors(values:readonly (number|null)[],scale:ValueColorScale):ValueColorMapping {
-  if(values.length>4096||values.some(value=>value!==null&&!Number.isFinite(value))||!validColor(scale.missingColor))throw new RangeError('Invalid color source');
+export function mapValueColors(values:readonly (number|null)[],scale:ValueColorScale,limit=4096):ValueColorMapping {
+  if(values.length>limit||values.some(value=>value!==null&&!Number.isFinite(value))||!validColor(scale.missingColor))throw new RangeError('Invalid color source');
+  const missing=Object.freeze({type:'missing' as const,color:scale.missingColor});
   if(scale.type==='continuous'){
     if(scale.stops.length<2||scale.stops.length>8)throw new RangeError('Invalid color stops');
     for(let i=0;i<scale.stops.length;i++){
@@ -44,8 +45,11 @@ export function mapValueColors(values:readonly (number|null)[],scale:ValueColorS
     const supplied=scale.domain;
     if(supplied&&(supplied.length!==2||!supplied.every(Number.isFinite)||supplied[0]>=supplied[1]))throw new RangeError('Invalid color domain');
     const domain=supplied?[supplied[0],supplied[1]] as const:domainOf(values);
+    const palette=limit>4096?new Map<number,ValueColor>():undefined;
     const mapped=values.map((value):ValueColor=>{
-      if(value===null)return Object.freeze({type:'missing',color:scale.missingColor});
+      if(value===null)return missing;
+      const cached=palette?.get(value);
+      if(cached)return cached;
       if(!domain)throw new Error('Known value has no inferred domain');
       const [min,max]=domain;
       // Ordinary spans preserve subnormal values; halves handle finite ±MAX_VALUE.
@@ -55,8 +59,10 @@ export function mapValueColors(values:readonly (number|null)[],scale:ValueColorS
       let index=1;
       while(index<scale.stops.length-1&&scale.stops[index]!.at<ratio)index++;
       const a=scale.stops[index-1]!,b=scale.stops[index]!;
-      return Object.freeze({type:'continuous',value,ratio,clamped:value<min||value>max,
+      const mappedValue=Object.freeze({type:'continuous' as const,value,ratio,clamped:value<min||value>max,
         color:interpolate(a.color,b.color,(ratio-a.at)/(b.at-a.at))});
+      if(palette&&palette.size<1024)palette.set(value,mappedValue);
+      return mappedValue;
     });
     return Object.freeze({values:Object.freeze(mapped),domain:domain?Object.freeze(domain):null,classes:Object.freeze([])});
   }
@@ -75,7 +81,7 @@ export function mapValueColors(values:readonly (number|null)[],scale:ValueColorS
       ...(entry.maxExclusive===undefined?{}:{maxExclusive:entry.maxExclusive})});
   });
   const mapped=values.map((value):ValueColor=>{
-    if(value===null)return Object.freeze({type:'missing',color:scale.missingColor});
+    if(value===null)return missing;
     const found=classes.find(entry=>value>=(entry.minInclusive??-Infinity)&&value<(entry.maxExclusive??Infinity));
     return found?Object.freeze({type:'class',value,classId:found.id,color:found.color}):Object.freeze({type:'unclassified',value,color:scale.unclassifiedColor});
   });

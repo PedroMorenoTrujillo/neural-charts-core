@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {planChart,type PlanRegressionSpec,type PlanSpec} from '../../src/plan.js';
-import {describeRegression} from '../../src/plan/regression-statistics.js';
+import {describePolynomialRegression,describeRegression} from '../../src/plan/regression-statistics.js';
 import {planRegression} from '../../src/plan/regression.js';
 const source:PlanRegressionSpec={family:'regression',title:'Measured XY',axes:{x:{type:'linear'},y:{type:'linear',title:'ms'}},series:[{id:'measured',name:'Measured',data:[{id:'a',x:1,y:3},{id:'b',x:2,y:5},{id:'c',x:3,y:7}]}]};
 const size={width:320,height:300};
@@ -84,6 +84,54 @@ test('a fit crosses a cropped window even when both original fit endpoints are o
 });
 test('raw and fitted visibility are independent and re-fitting never depends on visibility',()=>{
   const base=frame(),fitOnly=frame(source,{...size,hiddenSeriesIds:['measured']}),rawOnly=frame(source,{...size,hiddenSeriesIds:['ols:measured']});expect(fitOnly.observations.every(p=>p.regression?.type==='fit')).toBe(true);expect(rawOnly.observations.every(p=>p.regression?.type==='sample')).toBe(true);expect(fitOnly.regression).toEqual(base.regression);expect(rawOnly.regression).toEqual(base.regression);
+});
+
+test.each([2,3] as const)('degree %i solves least squares with repeated inputs and a known residual',degree=>{
+  const prediction=(x:number)=>2+3*x-4*x*x+(degree===3?2*x*x*x:0);
+  const residual=[1,-4,6,-4,1];
+  // The fourth finite difference is orthogonal to polynomials of degree at most three.
+  const points=[...residual.map((error,i)=>({x:i-2,y:prediction(i-2)+error})),{x:0,y:prediction(0)}];
+  const fit=describePolynomialRegression('known',points,2,degree);
+  if(fit.status!=='ok'||fit.summary.status!=='polynomial-ready'||!fit.predict)throw Error(JSON.stringify(fit));
+  expect(fit.summary).toMatchObject({sampleCount:6,missingCount:2,polynomial:{degree}});
+  expect(fit.summary.polynomial.coefficients).toHaveLength(degree+1);
+  for(const x of [-2,-1.25,0,.4,1.4,2])expect(fit.predict(x)).toBeCloseTo(prediction(x),11);
+  const mean=points.reduce((sum,p)=>sum+p.y,0)/points.length, total=points.reduce((sum,p)=>sum+(p.y-mean)**2,0);
+  expect(fit.summary.rSquared).toBeCloseTo(1-70/total,13);
+});
+
+test('scaled polynomial fitting preserves nearby large inputs and opposing finite extremes',()=>{
+  const xStart=1e15,yStart=2**64,step=2**16,predict=(t:number)=>yStart+step*(2+3*t-t*t+2*t*t*t);
+  const points=[-2,-1,0,1,2].map(t=>({x:xStart+t,y:predict(t)}));
+  const shifted=describePolynomialRegression('big',points,0,3);
+  if(shifted.status!=='ok'||!shifted.predict)throw Error(JSON.stringify(shifted));
+  expect((shifted.predict(xStart+.5)-yStart)/step).toBe((predict(.5)-yStart)/step);
+  const extremes=describePolynomialRegression('extreme',[-1,-.5,0,.5,1].map(t=>({x:t*1e308,y:t*t*1e308})),0,2);
+  if(extremes.status!=='ok'||!extremes.predict)throw Error(JSON.stringify(extremes));
+  expect(extremes.predict(2.5e307)/1e308).toBeCloseTo(.0625,14);
+});
+
+test('singular fits retain source observations and report their degree',()=>{
+  for(const [xs,status] of [[[0,1,2],'insufficient-data'],[[1,1,1,1],'constant-x'],[[1,1,2,2,3],'singular']] as const){
+    const f=frame({...source,regressionDegree:3,series:[{id:'p',name:'Repeated',data:xs.map((x,i)=>({id:String(i),x,y:i}))}]});
+    expect(f.regression?.models[0]).toMatchObject({status,degree:3,sampleCount:xs.length});
+    expect(f.observations.filter(p=>p.regression?.type==='sample')).toHaveLength(xs.length);
+    expect(f.series.map(s=>s.id)).toEqual(['p']);
+  }
+});
+
+test('cubic geometry keeps separate clipped runs and visible fit anchors without extrapolation',()=>{
+  const series=[{id:'p',name:'Cubic',data:Array.from({length:9},(_,i)=>{const x=i/2-2;return {id:String(i),x,y:x*x*x-x};})}];
+  const spec={...source,regressionDegree:3 as const,axes:{x:{type:'linear' as const,reversed:true},y:{type:'linear' as const,domain:[.2,6] as const,nice:false}},series};
+  const f=frame(spec), fit=f.series.find(s=>s.id==='ols:p');
+  expect(f.regression).toMatchObject({degree:3,models:[{status:'polynomial-ready',minX:-2,maxX:2}]});
+  expect(fit?.commands?.filter(command=>command.type==='M')).toHaveLength(2);
+  expect(fit?.commands?.filter(command=>command.type==='L').length).toBeGreaterThan(10);
+  const fitted=f.observations.filter(p=>p.regression?.type==='fit');
+  expect(fitted.every(p=>p.xValue!>=-2&&p.xValue!<=2&&p.value>=.2&&p.value<=6)).toBe(true);
+  const visible=frame(spec,{...size,viewport:{axes:'x',value:{x:[1.2,1.4]}}});
+  expect(visible.observations.filter(p=>p.regression?.type==='sample')).toEqual([]);
+  expect(visible.observations.filter(p=>p.regression?.type==='fit').map(p=>p.xValue)[0]).toBeCloseTo(1.2,12);
 });
 test('all-unknown input and empty source retain explicit unavailable-model metadata',()=>{
   for(const data of [[],[{id:'a',x:null,y:null}]]){const r=planChart({...source,series:[{id:'s',name:'Source',data}]},size);expect(r.status).toBe('empty');if(r.status==='invalid')throw Error('Unexpected invalid');expect(r.frame.regression?.models[0]?.status).toBe('insufficient-data');expect(r.frame.family).toBe('regression');}

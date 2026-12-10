@@ -1,6 +1,6 @@
 {
   "name": "@neural-charts/core",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "Renderer-independent TypeScript chart planning, geometry and viewport calculations.",
   "license": "MIT",
   "type": "module",
@@ -8,6 +8,14 @@
   "main": "./dist/runtime/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./audio": {
+      "types": "./dist/audio.d.ts",
+      "import": "./dist/runtime/audio.js"
+    },
+    "./density": {
+      "types": "./dist/density.d.ts",
+      "import": "./dist/runtime/density.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/runtime/index.js",

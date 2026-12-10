@@ -1,6 +1,7 @@
 import type {ChartResult} from '../public/chart-types.js';
 import {transformLogViewport} from './log-viewport.js';
 import type {PlanViewportConfig,PlanViewportState,PlanViewportIntent,PlanViewportResult,PlanViewportAxis,PlanViewportValue} from '../public/plan-types.js';
+import {transformFinancialTimeViewport} from './financial-time-viewport.js';
 import type {ChartAxisWindow,ChartNumericWindow} from '../public/viewport-types.js';
 import {cartesianViewportContext,withViewportDomains} from '../internal/interaction/viewport-axes.js';
 import {prepareViewport,categoryViewportAxis,numericViewportAxis,type Viewport,type ViewportContext} from '../internal/interaction/viewport.js';
@@ -60,9 +61,10 @@ export function planLineViewportScales(axes:PlanLineSpec['axes'],plot:Plot,xDoma
 export function transformPlanViewport(input:PlanViewportState,intent:PlanViewportIntent):PlanViewportResult{
   try{
     const state=ownPlanInput(input) as PlanViewportState,action=ownPlanInput(intent) as PlanViewportIntent;
-    if(!state||!action||Object.keys(state).some(key=>!['axes','value','bounds','displayed','reversed','plot'].includes(key))||!state.bounds||!state.displayed||!state.reversed||Object.keys(state.bounds).some(key=>!['x','y'].includes(key))||Object.keys(state.displayed).some(key=>!['x','y'].includes(key))||Object.keys(state.reversed).some(key=>!['x','y'].includes(key))||typeof state.reversed.x!=='boolean'||typeof state.reversed.y!=='boolean')return invalid('INVALID_CONFIG','BAD_VIEWPORT','viewport');
+    if(!state||!action||Object.keys(state).some(key=>!['axes','value','bounds','displayed','reversed','plot','financialTimeBreaks'].includes(key))||!state.bounds||!state.displayed||!state.reversed||Object.keys(state.bounds).some(key=>!['x','y'].includes(key))||Object.keys(state.displayed).some(key=>!['x','y'].includes(key))||Object.keys(state.reversed).some(key=>!['x','y'].includes(key))||typeof state.reversed.x!=='boolean'||typeof state.reversed.y!=='boolean')return invalid('INVALID_CONFIG','BAD_VIEWPORT','viewport');
     if(state.plot!==undefined&&(!state.plot||typeof state.plot!=='object'||Object.keys(state.plot).some(key=>!['x','y','width','height'].includes(key))||!['x','y','width','height'].every(key=>typeof state.plot![key as keyof typeof state.plot]==='number'&&Number.isFinite(state.plot![key as keyof typeof state.plot]))||state.plot.x<0||state.plot.y<0||state.plot.width<=0||state.plot.height<=0))return invalid('INVALID_CONFIG','BAD_VIEWPORT_PLOT','viewport.plot');
     if(state.bounds.x?.type==='log'||state.bounds.y?.type==='log')return freezePlan(transformLogViewport(state,action,transformPlanViewport));
+    if(state.financialTimeBreaks!==undefined)return freezePlan(transformFinancialTimeViewport(state,action,transformPlanViewport));
     const read=(name:'x'|'y')=>{const axis=state.bounds[name];if(!axis||typeof axis!=='object')return invalid('INVALID_CONFIG','BAD_VIEWPORT_AXIS','viewport.'+name);
       if(axis.type==='category'){if(Object.keys(axis).some(key=>!['type','ids','edgeSpacing'].includes(key))||!Array.isArray(axis.ids)||axis.ids.length>(name==='x'?MAX_PLAN_CATEGORIES:256)||!Number.isFinite(axis.edgeSpacing)||axis.edgeSpacing<0||axis.edgeSpacing>2)return invalid('INVALID_CONFIG','BAD_VIEWPORT_AXIS','viewport.'+name);return categoryViewportAxis(axis.ids);}
       if(axis.type!=='linear'&&axis.type!=='time'||Object.keys(axis).some(key=>!['type','domain','limits'].includes(key)))return invalid('INVALID_CONFIG','BAD_VIEWPORT_AXIS','viewport.'+name);

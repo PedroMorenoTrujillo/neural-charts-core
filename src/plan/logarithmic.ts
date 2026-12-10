@@ -21,6 +21,7 @@ import {clipSourceSegment} from './contour-clip.js';
 import {validatePlanReferences,withPlanReferences,referenceCategories} from './references.js';
 import {validatePlanReferenceBands} from './reference-bands.js';
 import {freezePlan} from './input.js';
+import {prepareScatterJitter, validScatterJitter} from './scatter-jitter.js';
 
 const must=<T>(result:ChartResult<T>):T=>{if(result.status==='invalid')throw result.diagnostic;return result.value;};
 function fail(reason:string,path:string,message=reason):never{throw {code:'INVALID_CONFIG',reason,path,message};}
@@ -35,7 +36,9 @@ export function planLogarithmic(spec:PlanSpec,options:PlanOptions,prepareScatter
   // Keep narrowing explicit: incompatible families cannot become a scalar line.
   if(spec.family!=='line'&&spec.family!=='scatter'&&spec.family!=='bubble')throw Error('Unreachable');
   if(options.stacking!==undefined||options.stackGroups!==undefined||options.circular!==undefined||options.wordcloudText!==undefined)fail('INCOMPATIBLE_LOG_OPTION','options');
-  if(Object.keys(spec).some(k=>!['family','title','description','axes','series'].includes(k)))fail('UNKNOWN_OPTION','spec');
+  if(Object.keys(spec).some(k=>!['family','title','description','axes','series'].includes(k)&&(k!=='jitter'||spec.family!=='scatter')))fail('UNKNOWN_OPTION','spec');
+  const jitterConfig = spec.family === 'scatter' ? spec.jitter : undefined;
+  if (jitterConfig !== undefined && !validScatterJitter(jitterConfig)) fail('BAD_SCATTER_JITTER', 'spec.jitter');
   const scales=options.scales;if(!scales||typeof scales!=='object'||Array.isArray(scales)||!Object.keys(scales).length||Object.keys(scales).some(k=>k!=='x'&&k!=='y'))fail('BAD_LOG_SCALES','options.scales');
   const logs={x:scales?.x!==undefined,y:scales?.y!==undefined};
   for(const axis of ['x','y'] as const){const scale=scales?.[axis];if(scale===undefined)continue;
@@ -86,6 +89,7 @@ export function planLogarithmic(spec:PlanSpec,options:PlanOptions,prepareScatter
   for(const axis of ['x','y'] as const)if(logs[axis]&&window[axis]!==undefined){const raw=checkedLogDomain(window[axis]);window[axis]=[encode(axis,raw[0]),encode(axis,raw[1])];}
   const viewport=must(preparePlanViewport(sourceAxes,encoded,options.viewport?{...options.viewport,value:window}:undefined)),displayed=withViewportDomains(encoded,viewport);
   const plot=spec.family==='line'?{x:16,y:14,width:width-32,height:height-28}:{x:Math.min(48,width/4),y:Math.min(48,height/4),width:width-2*Math.min(48,width/4),height:height-2*Math.min(48,height/4)};
+  const jitter = prepareScatterJitter(jitterConfig, plot);
   const xr:Domain='reversed' in sourceAxes.x&&sourceAxes.x.reversed?[plot.x+plot.width,plot.x]:[plot.x,plot.x+plot.width],yr:Domain=sourceAxes.y.reversed?[plot.y,plot.y+plot.height]:[plot.y+plot.height,plot.y];
   const numericX=displayed.x?must(createLinearScale(displayed.x,xr,false)):null,y=must(createLinearScale(displayed.y!,yr,false));
   let categoryMap:((v:string|number)=>number|null)|undefined;
@@ -118,7 +122,9 @@ export function planLogarithmic(spec:PlanSpec,options:PlanOptions,prepareScatter
     const px=mapX(p.x),py=mapY(p.y);if(px===null||py===null||px<plot.x||px>plot.x+plot.width)continue;
     if(line){const label=line.labels.get(String(p.x))??formatAxis(p.x,sourceAxes.x.type,xt&&'interval' in xt?xt.interval:null,line.labels);observations.push({id:{seriesId:s.spec.id,pointId:p.id},label,seriesName:s.spec.name,value:p.y,x:px,y:py,color,group:{key:JSON.stringify([sourceAxes.x.type,p.x]),label,coordinate:px}});}
     else{const size=sizes.get(key(s.spec.id,p.id))!,radius=spec.family==='scatter'?3:size.z>0?Math.min(44,width/4,height/4)*Math.max(6/44,Math.sqrt(size.z/maximum)):0;
-     circles.push({pointId:p.id,cx:px,cy:py,radius});observations.push({id:{seriesId:s.spec.id,pointId:p.id},label:size.label,seriesName:s.spec.name,value:p.y,x:px,y:py,color,xValue:p.x as number,...(spec.family==='bubble'?{sizeValue:size.z}:{}),hit:{type:'circle',cx:px,cy:py,radius}});
+     const shifted = jitter?.(s.spec.id, p.id, px, py);
+     const x = shifted?.x ?? px, y = shifted?.y ?? py;
+     circles.push({pointId:p.id,cx:x,cy:y,radius});observations.push({id:{seriesId:s.spec.id,pointId:p.id},label:size.label,seriesName:s.spec.name,value:p.y,x,y,color,xValue:p.x as number,...(spec.family==='bubble'?{sizeValue:size.z}:{}),hit:{type:'circle',cx:x,cy:y,radius}});
     }
    }
    series.push({id:s.spec.id,name:s.spec.name,color,...(line?{commands}:{circles})});
@@ -131,7 +137,11 @@ export function planLogarithmic(spec:PlanSpec,options:PlanOptions,prepareScatter
    for(const axis of ['x','y'] as const)if(logs[axis]){bounds[axis]={type:'log',base:10,domain:full[axis]!};const raw=value[axis];if(Array.isArray(raw))value[axis]=rawDomains[axis]!;}
    view={...encodedState,bounds,value,displayed:rawDomains};
   }
-  const frame:PlanFrame={...base,series,observations,labels,grid:ticks('y').map(v=>({y:mapY(v)!,label:String(v),value:v,type:'number' as const})),...(view?{viewport:view}:{})};
+  const continuousPlot: PlanFrame['continuousPlot'] = options.includeContinuousPlot && rawDomains.x && !categoryMap && spec.family !== 'bubble' ? {
+    x: {domain:rawDomains.x, range:xr, type:sourceAxes.x.type==='time'?'time':'number', log:logs.x},
+    y: {domain:rawDomains.y, range:yr, type:'number', log:logs.y},
+  } : undefined;
+  const frame:PlanFrame={...base,series,observations,labels,grid:ticks('y').map(v=>({y:mapY(v)!,label:String(v),value:v,type:'number' as const})),...(continuousPlot?{continuousPlot}:{}),...(view?{viewport:view}:{})};
   return freezePlan({status:observations.length?'ok':'empty',frame:withPlanReferences(frame,refs,{plot,domains:rawDomains,mapX,mapY,bandSourceAxes:sourceAxes,...(categories.length?{categories:referenceCategories(categories,plot,mapX)}:{})},bands)});
  }catch(error){if(error&&typeof error==='object'&&'code' in error&&'reason' in error&&'path' in error&&'message' in error)return {status:'invalid',diagnostic:error as Extract<PlanResult,{status:'invalid'}>['diagnostic']};return {status:'invalid',diagnostic:{code:'INVALID_CONFIG',reason:'BAD_LOG_SCALE',path:'options.scales',message:error instanceof Error?error.message:'Invalid log projection.'}};}
 }

@@ -9,7 +9,7 @@ execFileSync(process.execPath,[fileURLToPath(new URL('../node_modules/typescript
 // Private per-file output is available to this repository's tests.
 await build({
   absWorkingDir: root,
-  entryPoints: ['index', 'plan', 'cartesian', 'financial', 'drilldown'].map(entry => 'dist/' + entry + '.js'),
+  entryPoints: ['index', 'plan', 'cartesian', 'financial', 'drilldown', 'audio', 'density'].map(entry => 'dist/' + entry + '.js'),
   outdir: 'dist/runtime',
   chunkNames: 'shared/[name]-[hash]',
   format: 'esm',

@@ -3,12 +3,34 @@ import type {PlanVectorSpec,PlanWindbarbSpec,PlanVectorPoint,PlanWindbarbPoint,P
 import {planAdditional} from './additional.js';
 import {freezePlan} from './input.js';
 
-const radians=Math.PI/180;
 const paint=(value:number)=>Math.round(value*10000)/10000;
+const move=(a:PlanCommand[],x:number,y:number)=>a.push({type:'M',x:paint(x),y:paint(y)});
+const line=(a:PlanCommand[],x:number,y:number)=>a.push({type:'L',x:paint(x),y:paint(y)});
 const key=(seriesId:string,pointId:string)=>JSON.stringify([seriesId,pointId]);
 const own=(value:object,keys:readonly string[])=>Object.keys(value).every(k=>keys.includes(k));
 const finite=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value);
 type Datum=Readonly<{dx:number;dy:number}>|Readonly<{direction:number|null}>;
+
+export function windGlyph(path:PlanCommand[],fill:PlanCommand[],x:number,y:number,value:number,direction:number|null,length:number):void{
+  const knots=Math.round(value*(3600/1852)/5)*5;
+  if(knots===0){circle(path,x,y,Math.min(4,length/4));return;}
+  if(direction===null){
+    const radius=Math.min(4,length/4);
+    move(path,x,y-radius);line(path,x+radius,y);line(path,x,y+radius);line(path,x-radius,y);path.push({type:'Z'});
+    return;
+  }
+  const angle=direction*Math.PI/180,dx=Math.sin(angle),dy=-Math.cos(angle),px=-dy,py=dx;
+  const flags=Math.floor(knots/50),full=Math.floor((knots%50)/10),half=knots%10>=5?1:0,count=flags+full+half;
+  const step=(length-4)/Math.max(1,count),width=Math.min(10,length*.32);
+  move(path,x,y);line(path,x+dx*length,y+dy*length);
+  let at=length;
+  for(let i=0;i<flags;i++,at-=step){
+    move(fill,x+dx*at,y+dy*at);line(fill,x+dx*(at-step*.55)+px*width,y+dy*(at-step*.55)+py*width);
+    line(fill,x+dx*(at-step),y+dy*(at-step));fill.push({type:'Z'});
+  }
+  for(let i=0;i<full;i++,at-=step){move(path,x+dx*at,y+dy*at);line(path,x+dx*(at-step*.45)+px*width,y+dy*(at-step*.45)+py*width);}
+  if(half){move(path,x+dx*at,y+dy*at);line(path,x+dx*(at-step*.225)+px*width*.5,y+dy*(at-step*.225)+py*width*.5);}
+}
 
 /** Directional glyphs reuse scatter domains/projection; no second axis engine. */
 export function planDirectional(spec:PlanVectorSpec|PlanWindbarbSpec,options:PlanOptions,references?:readonly PlanReference[]):PlanResult{
@@ -38,8 +60,6 @@ export function planDirectional(spec:PlanVectorSpec|PlanWindbarbSpec,options:Pla
   const length=Math.min(vector?28:34,options.width/5,options.height/5);
   const commands=new Map<string,PlanCommand[]>(),heads=new Map<string,PlanCommand[]>();
   const observations:PlanObservation[]=[];
-  const move=(a:PlanCommand[],x:number,y:number)=>a.push({type:'M',x:paint(x),y:paint(y)});
-  const line=(a:PlanCommand[],x:number,y:number)=>a.push({type:'L',x:paint(x),y:paint(y)});
   for(const observation of result.frame.observations){
     const datum=data.get(key(observation.id.seriesId,observation.id.pointId));if(!datum)continue;
     const path=commands.get(observation.id.seriesId)??[],fill=heads.get(observation.id.seriesId)??[];
@@ -58,22 +78,7 @@ export function planDirectional(spec:PlanVectorSpec|PlanWindbarbSpec,options:Pla
       }else circle(path,x,y,Math.min(3,length/4));
       observations.push({...observation,value,yValue:observation.value,vector:datum,hit:{type:'circle',cx:x,cy:y,radius:Math.max(12,size)}});
     }else{
-      const knots=Math.round(value*(3600/1852)/5)*5;
-      if(knots===0)circle(path,x,y,Math.min(4,length/4));
-      else if(datum.direction===null){
-        const radius=Math.min(4,length/4);move(path,x,y-radius);line(path,x+radius,y);line(path,x,y+radius);line(path,x-radius,y);path.push({type:'Z'});
-      }else{
-        const dx=Math.sin(datum.direction*radians),dy=-Math.cos(datum.direction*radians),px=-dy,py=dx;
-        const flags=Math.floor(knots/50),full=Math.floor((knots%50)/10),half=knots%10>=5?1:0,count=flags+full+half;
-        const step=(length-4)/Math.max(1,count),width=Math.min(10,length*.32);
-        move(path,x,y);line(path,x+dx*length,y+dy*length);
-        let at=length;
-        for(let i=0;i<flags;i++,at-=step){
-          move(fill,x+dx*at,y+dy*at);line(fill,x+dx*(at-step*.55)+px*width,y+dy*(at-step*.55)+py*width);line(fill,x+dx*(at-step),y+dy*(at-step));fill.push({type:'Z'});
-        }
-        for(let i=0;i<full;i++,at-=step){move(path,x+dx*at,y+dy*at);line(path,x+dx*(at-step*.45)+px*width,y+dy*(at-step*.45)+py*width);}
-        if(half){move(path,x+dx*at,y+dy*at);line(path,x+dx*(at-step*.225)+px*width*.5,y+dy*(at-step*.225)+py*width*.5);}
-      }
+      windGlyph(path,fill,x,y,value,datum.direction,length);
       observations.push({...observation,wind:datum,hit:{type:'circle',cx:x,cy:y,radius:Math.max(12,length)}});
     }
   }

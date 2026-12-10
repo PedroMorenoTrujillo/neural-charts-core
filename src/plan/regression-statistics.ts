@@ -1,7 +1,7 @@
-import type {PlanRegressionModel} from '../public/regression-plan-types.js';
+import type {PlanPolynomialRegression,PlanPolynomialRegressionDegree,PlanRegressionModel} from '../public/regression-plan-types.js';
 interface Pair{readonly x:number;readonly y:number;}
 type Ready=Extract<PlanRegressionModel,{status:'ready'}>;
-export type RegressionCalculation=Readonly<{status:'invalid';reason:string}>|Readonly<{status:'ok';summary:PlanRegressionModel;predict?:(x:number)=>number}>;
+export type RegressionCalculation=Readonly<{status:'invalid';reason:string}>|Readonly<{status:'ok';summary:PlanRegressionModel;predict?:(x:number)=>number;criticalX?:readonly number[]}>;
 class Sum{
   value=0;private correction=0;
   add(value:number):void{const next=value-this.correction,total=this.value+next;this.correction=(total-this.value)-next;this.value=total;}
@@ -31,4 +31,89 @@ export function describeRegression(sourceSeriesId:string,pairs:readonly Pair[],m
   const rSquared=totalResponse.value===0?null:Math.max(0,Math.min(1,1-residual.value/totalResponse.value));
   const summary:Ready={...counts,status:'ready',slope:slope===0?0:slope,intercept:intercept===0?0:intercept,rSquared,minX,maxX};
   return {status:'ok',summary,predict};
+}
+
+function centre(min:number,max:number):readonly [number,number] {
+  const origin=min/2+max/2;
+  return [origin,Math.max(Math.abs(min-origin),Math.abs(max-origin))||1];
+}
+
+function evaluate(coefficients:readonly number[], x:number):number {
+  let value=0;
+  for(let i=coefficients.length-1;i>=0;i--)value=value*x+coefficients[i]!;
+  return value;
+}
+
+/** Derivative roots in the scaled basis. Use the product of roots for the
+ * second quadratic root to avoid cancellation when their magnitudes differ. */
+function stationaryPoints(coefficients:readonly number[]):readonly number[] {
+  const a=3*(coefficients[3]??0), b=2*coefficients[2]!, c=coefficients[1]!;
+  if(a===0)return b===0?[]:[-c/b];
+  const scale=Math.max(Math.abs(a),Math.abs(b),Math.abs(c)), A=a/scale, B=b/scale, C=c/scale;
+  const discriminant=B*B-4*A*C;
+  if(discriminant<0)return [];
+  const q=-.5*(B+(B<0?-1:1)*Math.sqrt(discriminant));
+  return q===0?[-B/(2*A)]:[q/A,C/q];
+}
+
+/** Streaming Givens QR on a scaled Vandermonde matrix. At most four columns
+ * are retained and neither the normal equations nor raw powers are formed. */
+export function describePolynomialRegression(sourceSeriesId:string,pairs:readonly Pair[],missingCount:number,degree:PlanPolynomialRegressionDegree):RegressionCalculation {
+  const counts={sourceSeriesId,fitSeriesId:'ols:'+sourceSeriesId,sampleCount:pairs.length,missingCount};
+  const unavailable=(status:'insufficient-data'|'constant-x'|'singular'):RegressionCalculation=>({status:'ok',summary:{...counts,status,degree}});
+  const terms=degree+1;
+  if(pairs.length<terms)return unavailable('insufficient-data');
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  for(const p of pairs){minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);}
+  if(minX===maxX)return unavailable('constant-x');
+  const [xOrigin,xScale]=centre(minX,maxX), [yOrigin,yScale]=centre(minY,maxY);
+  const matrix=Array.from({length:terms},()=>Array<number>(terms).fill(0));
+  const rhs=Array<number>(terms).fill(0), row=Array<number>(terms).fill(0), response=new Sum();
+  for(const p of pairs){
+    const x=(p.x-xOrigin)/xScale;
+    let remaining=(p.y-yOrigin)/yScale;
+    response.add(remaining);
+    row[0]=1;
+    for(let i=1;i<terms;i++)row[i]=row[i-1]!*x;
+    for(let i=0;i<terms;i++){
+      if(row[i]===0)continue;
+      const top=matrix[i]!, diagonal=top[i]!, norm=Math.hypot(diagonal,row[i]!);
+      const cos=diagonal/norm, sin=row[i]!/norm;
+      top[i]=norm;
+      for(let j=i+1;j<terms;j++){
+        const previous=top[j]!, next=row[j]!;
+        top[j]=cos*previous+sin*next;
+        row[j]=-sin*previous+cos*next;
+      }
+      const previous=rhs[i]!;
+      rhs[i]=cos*previous+sin*remaining;
+      remaining=-sin*previous+cos*remaining;
+    }
+  }
+  const tolerance=64*Number.EPSILON*matrix[0]![0]!;
+  const coefficients=Array<number>(terms).fill(0);
+  for(let i=terms-1;i>=0;i--){
+    const row=matrix[i]!, diagonal=row[i]!;
+    if(diagonal<=tolerance)return unavailable('singular');
+    let rhsValue=rhs[i]!;
+    for(let j=i+1;j<terms;j++)rhsValue-=row[j]!*coefficients[j]!;
+    coefficients[i]=rhsValue/diagonal;
+  }
+  const polynomial:PlanPolynomialRegression={degree,coefficients,xOrigin,xScale,yOrigin,yScale};
+  const predict=(x:number)=>{
+    const normalized=evaluate(coefficients,(x-xOrigin)/xScale), direct=yOrigin+normalized*yScale;
+    const scale=Math.max(Math.abs(yOrigin),yScale);
+    return Number.isFinite(direct)?direct:scale*(yOrigin/scale+normalized*(yScale/scale));
+  };
+  const criticalX=[...new Set(stationaryPoints(coefficients).filter(t=>t>-1&&t<1)
+    .map(t=>xOrigin+xScale*t).filter(x=>x>minX&&x<maxX))].sort((a,b)=>a-b);
+  if(![minX,...criticalX,maxX].every(x=>Number.isFinite(predict(x))))return {status:'invalid',reason:'UNREPRESENTABLE_REGRESSION_MODEL'};
+  const mean=response.value/pairs.length, residual=new Sum(), total=new Sum();
+  for(const p of pairs){
+    const y=(p.y-yOrigin)/yScale, error=y-evaluate(coefficients,(p.x-xOrigin)/xScale);
+    residual.add(error*error);
+    total.add((y-mean)**2);
+  }
+  const rSquared=total.value===0?null:Math.max(0,Math.min(1,1-residual.value/total.value));
+  return {status:'ok',summary:{...counts,status:'polynomial-ready',polynomial,rSquared,minX,maxX},predict,criticalX};
 }

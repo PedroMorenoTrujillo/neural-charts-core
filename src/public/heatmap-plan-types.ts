@@ -9,6 +9,8 @@ export interface PlanHeatmapSpec {
   /** Sparse original cells; absent coordinates are not materialized. */
   readonly data:readonly PlanHeatmapCell[];
   readonly gapRatio?:number;readonly opacity?:number;readonly colorAxis?:PlanColorAxisSpec;
+  /** Use a regular gapless matrix with up to 100,000 positions. */
+  readonly raster?:boolean;
 }
 export interface PlanHeatmapValue {readonly rowId:string;readonly columnId:string;readonly rowLabel:string;readonly columnLabel:string;readonly color:Exclude<PlanValueColor,{type:'missing'}>;}
 export interface PlanHeatmapSummary extends PlanHeatmapCell {readonly row:number;readonly column:number;readonly rowLabel:string;readonly columnLabel:string;readonly color:PlanValueColor;readonly painted:boolean;}
@@ -18,6 +20,7 @@ export interface PlanHeatmapLayout {
   readonly status:'ready'|'noSource'|'allMissing'|'noInk';readonly rowCount:number;readonly columnCount:number;
   readonly sourceCount:number;readonly knownCount:number;readonly missingCount:number;readonly absentCount:number;readonly paintedCellCount:number;
   readonly gapRatio:number;readonly opacity:number;
+  readonly raster?:true;
   readonly rows:readonly PlanHeatmapBand[];readonly columns:readonly PlanHeatmapBand[];
 }
 export interface PlanHeatmapFrame extends Omit<PlanFrame,'family'> {readonly family:'heatmap';readonly heatmapData:readonly PlanHeatmapSummary[];readonly heatmapLayout:PlanHeatmapLayout;readonly colorAxis:PlanColorAxisFrame;}

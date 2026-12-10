@@ -20,10 +20,20 @@ const key=(seriesId:string,pointId:string)=>JSON.stringify([seriesId,pointId]);
 /** Input-sized force budget: at most 160 iterations and one million n² work
  * units. No RNG, timer or physics service is retained; no timing claim is made.
  * Edge orientation has no effect on the undirected layout. */
-function force(nodes:readonly Readonly<{id:string;index:number}>[],edges:readonly Readonly<{from:string;to:string}>[]):ReadonlyMap<string,Vertex>{
-  if(!nodes.length)return new Map();if(nodes.length===1)return new Map([[nodes[0]!.id,{x:.5,y:.5}]]);
-  const index=new Map(nodes.map((n,i)=>[n.id,i])),positions=nodes.map((n,i)=>{let hash=2166136261;for(const c of n.id)hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;const angle=Math.PI*2*i/nodes.length+(hash%997)/997*.08,radius=.4+(hash%113)/113*.03;return {x:Math.cos(angle)*radius,y:Math.sin(angle)*radius};});
-  const pairs=edges.map(e=>{const a=index.get(e.from)!,b=index.get(e.to)!;return a<b?[a,b] as const:[b,a] as const;}).sort((a,b)=>a[0]-b[0]||a[1]-b[1]),ideal=Math.sqrt(1/nodes.length),iterations=Math.min(160,Math.max(1,Math.floor(1000000/(nodes.length*nodes.length))));
+function force(
+  nodes:readonly Readonly<{id:string;position:Vertex|undefined}>[],
+  edges:readonly Readonly<{from:string;to:string}>[],
+  iterationsLimit=160,
+):ReadonlyMap<string,Vertex>{
+  if(!nodes.length)return new Map();if(nodes.length===1)return new Map([[nodes[0]!.id,nodes[0]!.position??{x:.5,y:.5}]]);
+  const pinned=nodes.some(node=>node.position!==undefined);
+  const index=new Map(nodes.map((n,i)=>[n.id,i])),positions=nodes.map((n,i)=>{
+    if(n.position)return {x:n.position.x*2-1,y:n.position.y*2-1};
+    let hash=2166136261;for(const c of n.id)hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;
+    const angle=Math.PI*2*i/nodes.length+(hash%997)/997*.08,radius=.4+(hash%113)/113*.03;
+    return {x:Math.cos(angle)*radius,y:Math.sin(angle)*radius};
+  });
+  const pairs=edges.map(e=>{const a=index.get(e.from)!,b=index.get(e.to)!;return a<b?[a,b] as const:[b,a] as const;}).sort((a,b)=>a[0]-b[0]||a[1]-b[1]),ideal=Math.sqrt(1/nodes.length),iterations=Math.min(iterationsLimit,Math.max(1,Math.floor(1000000/(nodes.length*nodes.length))));
   for(let iteration=0;iteration<iterations;iteration++){
     const forces=positions.map(()=>({x:0,y:0}));
     for(let i=0;i<positions.length;i++)for(let j=i+1;j<positions.length;j++){
@@ -32,13 +42,40 @@ function force(nodes:readonly Readonly<{id:string;index:number}>[],edges:readonl
     }
     for(const [a,b]of pairs){const dx=positions[a]!.x-positions[b]!.x,dy=positions[a]!.y-positions[b]!.y,distance=Math.hypot(dx,dy);if(distance===0)continue;const magnitude=distance*distance/ideal,fx=dx/distance*magnitude,fy=dy/distance*magnitude;forces[a]!.x-=fx;forces[a]!.y-=fy;forces[b]!.x+=fx;forces[b]!.y+=fy;}
     const temperature=.12*(1-iteration/iterations)+.001;
-    for(let i=0;i<positions.length;i++){const p=positions[i]!,f=forces[i]!;f.x-=p.x*.2;f.y-=p.y*.2;const length=Math.hypot(f.x,f.y),step=Math.min(temperature,length);if(length){p.x=Math.max(-1,Math.min(1,p.x+f.x/length*step));p.y=Math.max(-1,Math.min(1,p.y+f.y/length*step));}}
+    for(let i=0;i<positions.length;i++){if(nodes[i]!.position)continue;const p=positions[i]!,f=forces[i]!;f.x-=p.x*.2;f.y-=p.y*.2;const length=Math.hypot(f.x,f.y),step=Math.min(temperature,length);if(length){p.x=Math.max(-1,Math.min(1,p.x+f.x/length*step));p.y=Math.max(-1,Math.min(1,p.y+f.y/length*step));}}
   }
   // A deterministic final separation handles coincident clamped corners without
   // adding or dropping nodes, or changing any source metric.
-  for(let i=0;i<positions.length;i++){const origin={...positions[i]!};for(let attempt=0;attempt<128;attempt++){if(positions.slice(0,i).every(p=>Math.hypot(p.x-positions[i]!.x,p.y-positions[i]!.y)>1e-5))break;const angle=(i*131+attempt)*2.399963229728653;positions[i]={x:origin.x+Math.cos(angle)*(attempt+1)*1e-4,y:origin.y+Math.sin(angle)*(attempt+1)*1e-4};}}
+  for(let i=0;i<positions.length;i++){
+    if(nodes[i]!.position)continue;
+    const origin={...positions[i]!};
+    for(let attempt=0;attempt<128;attempt++){
+      if(positions.every((p,j)=>(j>=i&&!nodes[j]!.position)||Math.hypot(p.x-positions[i]!.x,p.y-positions[i]!.y)>1e-5))break;
+      const angle=(i*131+attempt)*2.399963229728653;
+      const x=origin.x+Math.cos(angle)*(attempt+1)*1e-4,y=origin.y+Math.sin(angle)*(attempt+1)*1e-4;
+      positions[i]=pinned?{x:Math.max(-1,Math.min(1,x)),y:Math.max(-1,Math.min(1,y))}:{x,y};
+    }
+  }
+  if(pinned)return new Map(nodes.map((n,i)=>[n.id,n.position??{x:(positions[i]!.x+1)/2,y:(positions[i]!.y+1)/2}]));
   const minX=Math.min(...positions.map(p=>p.x)),maxX=Math.max(...positions.map(p=>p.x)),minY=Math.min(...positions.map(p=>p.y)),maxY=Math.max(...positions.map(p=>p.y));
   return new Map(nodes.map((n,i)=>[n.id,{x:minX===maxX ? .5 : .08+(positions[i]!.x-minX)/(maxX-minX)*.84,y:minY===maxY ? .5 : .08+(positions[i]!.y-minY)/(maxY-minY)*.84}]));
+}
+
+function layerPositions(nodes: readonly Readonly<{id:string;layer:number|undefined}>[]): ReadonlyMap<string,Vertex> {
+  const stages = new Map<number,string[]>();
+  for (const {id,layer} of nodes) {
+    const stage = stages.get(layer!) ?? [];
+    stage.push(id);
+    stages.set(layer!,stage);
+  }
+  const columns = [...stages].sort(([a],[b]) => a - b);
+  const maxRows = Math.max(1,...columns.map(([,stage]) => stage.length));
+  const placed = new Map<string,Vertex>();
+  for (const [column,[,stage]] of columns.entries()) {
+    const x = columns.length === 1 ? .5 : .10 + .80 * column / (columns.length - 1);
+    stage.forEach((id,row) => placed.set(id,{x,y:.5 + (row - (stage.length - 1) / 2) * .76 / Math.max(1,maxRows - 1)}));
+  }
+  return placed;
 }
 
 function hull(circles:readonly Placed[]):readonly Placed[]{
@@ -95,17 +132,41 @@ function viewport(options:PlanOptions,plot:Plot,isotropic:boolean){
 
 export function planNetworkPacking(spec:PlanNetworkgraphSpec|PlanPackedBubbleSpec,options:PlanOptions):PlanResult{
   try{
-    const family=record(spec,['family','title','description','nodes','links','groups','series','splitSeries'],['family'],'spec').family;if(family!=='networkgraph'&&family!=='packedbubble')fail('family');
-    const input=record(spec,family==='networkgraph'?['family','title','description','nodes','links','groups']:['family','title','description','series','splitSeries'],['family','title',...(family==='networkgraph'?['nodes','links']:['series'])],'spec'),{title,description}=readPlanTitle(input);
+    const networkKeys=['family','title','description','nodes','links','groups','networkIterations'];
+    const family=record(spec,[...networkKeys,'series','splitSeries'],['family'],'spec').family;if(family!=='networkgraph'&&family!=='packedbubble')fail('family');
+    const input=record(spec,family==='networkgraph'?networkKeys:['family','title','description','series','splitSeries'],['family','title',...(family==='networkgraph'?['nodes','links']:['series'])],'spec'),{title,description}=readPlanTitle(input);
     const opts=record(options,['width','height','hiddenSeriesIds','viewport','references','stacking'],['width','height'],'options');if(Object.hasOwn(opts,'references')||Object.hasOwn(opts,'stacking'))fail('options','UNSUPPORTED_LAYOUT_OPTION');
     const {width,height}=readPlotSize(opts),full={x:16,y:14,width:width-32,height:height-28},hidden=Object.hasOwn(opts,'hiddenSeriesIds')?array(opts.hiddenSeriesIds,16,'options.hiddenSeriesIds').map((id,i)=>text(id,'options.hiddenSeriesIds['+i+']',128)):[];if(new Set(hidden).size!==hidden.length)fail('options.hiddenSeriesIds','BAD_VISIBILITY');
     const palette=defaultPalette('light',false).series;
     if(family==='networkgraph'){
       const groups=new Map<string,{id:string;label:string}>();if(Object.hasOwn(input,'groups'))for(const [i,raw]of array(input.groups,15,'groups').entries()){const path='groups['+i+']',g=record(raw,['id','label'],['id','label'],path),id=text(g.id,path+'.id',128);if(id==='links'||groups.has(id))fail(path,'BAD_GROUP_ID');groups.set(id,{id,label:text(g.label,path+'.label',256)});}
-      const ids=new Set<string>(),nodes=array(input.nodes,128,'nodes').map((raw,index)=>{const path='nodes['+index+']',n=record(raw,['id','label','groupId'],['id','label'],path),id=text(n.id,path+'.id',128),groupId=Object.hasOwn(n,'groupId')?text(n.groupId,path+'.groupId',128):'nodes';if(ids.has(id))fail(path,'DUPLICATE_NODE_ID');ids.add(id);if(groupId==='links'||groupId!=='nodes'&&!groups.has(groupId))fail(path+'.groupId','UNKNOWN_GROUP');return {id,label:text(n.label,path+'.label',256),groupId,index};});
+      const iterations=Object.hasOwn(input,'networkIterations')?number(input.networkIterations,'networkIterations',0,160):160;
+      if(!Number.isInteger(iterations))fail('networkIterations','INTEGER_REQUIRED');
+      const ids=new Set<string>(),anchors=new Set<string>();
+      const nodes=array(input.nodes,128,'nodes').map((raw,index)=>{
+        const path='nodes['+index+']',n=record(raw,['id','label','groupId','position','layer'],['id','label'],path);
+        const id=text(n.id,path+'.id',128),groupId=Object.hasOwn(n,'groupId')?text(n.groupId,path+'.groupId',128):'nodes';
+        if(ids.has(id))fail(path,'DUPLICATE_NODE_ID');
+        ids.add(id);
+        if(groupId==='links'||groupId!=='nodes'&&!groups.has(groupId))fail(path+'.groupId','UNKNOWN_GROUP');
+        let position:Vertex|undefined;
+        if(Object.hasOwn(n,'position')){
+          const pp=path+'.position',p=record(n.position,['x','y'],['x','y'],pp);
+          position={x:number(p.x,pp+'.x',0,1),y:number(p.y,pp+'.y',0,1)};
+          const anchor=key(String(position.x),String(position.y));
+          if(anchors.has(anchor))fail(pp,'DUPLICATE_NETWORK_POSITION');
+          anchors.add(anchor);
+        }
+        const layer=Object.hasOwn(n,'layer')?number(n.layer,path+'.layer',0,31):undefined;
+        if(layer!==undefined&&!Number.isInteger(layer))fail(path+'.layer','INTEGER_REQUIRED');
+        return {id,label:text(n.label,path+'.label',256),groupId,index,position,layer};
+      });
+      const layered=nodes.some(node=>node.layer!==undefined);
+      if(layered&&nodes.some(node=>node.layer===undefined||node.position!==undefined))fail('nodes','NETWORK_LAYER_REQUIRED');
       if(nodes.some(n=>n.groupId==='nodes')&&!groups.has('nodes'))groups.set('nodes',{id:'nodes',label:'Nodes'});if(groups.size>15)fail('groups','GRAPH_GROUP_LIMIT');if(hidden.some(id=>!groups.has(id)))fail('options.hiddenSeriesIds','UNKNOWN_SERIES');
       const linkIds=new Set<string>(),pairs=new Set<string>(),links=array(input.links,512,'links').map((raw,i)=>{const path='links['+i+']',l=record(raw,['id','from','to'],['id','from','to'],path),id=text(l.id,path+'.id',128),from=text(l.from,path+'.from',128),to=text(l.to,path+'.to',128),pair=JSON.stringify([from,to].sort());if(linkIds.has(id)||pairs.has(pair)||from===to||!ids.has(from)||!ids.has(to))fail(path,'BAD_UNDIRECTED_LINK');linkIds.add(id);pairs.add(pair);return {id,from,to};});
-      const visible=nodes.filter(n=>!hidden.includes(n.groupId)),visibleIds=new Set(visible.map(n=>n.id)),edges=links.filter(l=>visibleIds.has(l.from)&&visibleIds.has(l.to)),layout=force(visible,edges),view=viewport(options,full,false),pixels=new Map(visible.map(n=>[n.id,view.map(layout.get(n.id)!)]));
+      const visible=nodes.filter(n=>!hidden.includes(n.groupId)),visibleIds=new Set(visible.map(n=>n.id)),edges=links.filter(l=>visibleIds.has(l.from)&&visibleIds.has(l.to));
+      const layout=layered?layerPositions(nodes):force(visible,edges,iterations),view=viewport(options,full,false),pixels=new Map(visible.map(n=>[n.id,view.map(layout.get(n.id)!)]));
       const near=visible.filter(n=>{const p=pixels.get(n.id)!;return p.x>=full.x-12&&p.x<=full.x+full.width+12&&p.y>=full.y-12&&p.y<=full.y+full.height+12;});let distance=Infinity;for(let i=0;i<near.length;i++)for(let j=i+1;j<near.length;j++){const a=pixels.get(near[i]!.id)!,b=pixels.get(near[j]!.id)!;distance=Math.min(distance,Math.hypot(a.x-b.x,a.y-b.y));}
       const radius=Math.min(12,full.width/3,full.height/3,distance/3);if(!(radius>0))fail('nodes','UNREPRESENTABLE_NETWORK_LAYOUT');
       const incoming=new Map(visible.map(n=>[n.id,0])),outgoing=new Map(visible.map(n=>[n.id,0]));for(const l of edges){incoming.set(l.to,incoming.get(l.to)!+1);outgoing.set(l.from,outgoing.get(l.from)!+1);}

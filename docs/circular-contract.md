@@ -1,5 +1,41 @@
 # Circular sweeps and scalar needles
 
+## Mixed radar geometry / Geometría mixta en radar
+
+`PlanRadarSpec.series[].mark` accepts `area`, `line`, `column`, and `scatter` on
+the same category and nonnegative radial axes. The default `area` retains
+the polygon and fills it only when every spoke has a visible value. A line
+connects adjacent visible categories, with gaps at missing or out-of-domain
+values. Columns are grouped around each spoke by series order. Their angular
+positions remain fixed when a series is hidden. Zero is a valid observation
+and produces no sector. `polarGrid` selects `polygon` (default) or `circle`,
+and `gapRatio` sets the fraction of a spoke interval around its column
+group, from 0 to 0.9 (default 0.2). Draw layers in input order.
+
+`PlanRadarSeries.mark` is typed by `PlanRadarMark`; `PlanRadarGridShape`
+describes the rings. Render columns using the closed `PlanRadarColumn`
+commands in `PlanSeries.polarColumns` and the matching source point IDs.
+An explicit mixed radar plan contains region hit geometry and groups
+observations by source category. Coordinate, hit, and source geometry use
+the same radial projection. The bounds are 3–32 spokes, up to 16 series
+and up to 512 source observations.
+
+`PlanRadarSpec.series[].mark` mezcla áreas (`area`), líneas (`line`),
+columnas (`column`) y puntos (`scatter`) sobre los mismos ejes de categorías
+y valores radiales no negativos. `area` sigue siendo el valor por defecto.
+Los valores ausentes o fuera del eje interrumpen la línea y dejan el área sin
+relleno. Las columnas se agrupan alrededor de su radio según el orden de las
+series y conservan la posición al ocultar otra serie. Un valor cero se conserva
+como observación y no ocupa un sector. `polarGrid` elige anillos poligonales
+(por defecto) o circulares. `gapRatio` reserva entre 0 y 0,9 del intervalo
+para separar los grupos de columnas (0,2 por defecto).
+
+El renderer puede consumir las instrucciones cerradas y el identificador de
+cada `PlanRadarColumn` en `PlanSeries.polarColumns`. Las observaciones de un
+radar con marcas explícitas comparten su categoría para el tooltip y usan
+geometría que coincide con la forma visible. Se admiten entre 3 y 32 categorías,
+hasta 16 series y hasta 512 observaciones de origen.
+
 The additive `options.circular` envelope belongs to the public `plan` entrypoint. It supports pie, donut and gauge data. Other families reject it. The existing default owners remain unchanged when the envelope is absent.
 
 ```ts
