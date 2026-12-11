@@ -7,7 +7,8 @@ interface Span {source:PlanFlameSpan;index:number;depth?:number;children:Span[];
 const text=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max;
 /** Derive bounded trace depth, then reuse the public temporal projection owner. */
 export function planFlame(spec:PlanFlameSpec,options:PlanOptions):PlanResult{
-  if(Object.keys(spec).some(k=>!['family','title','description','axes','data','rowPadding'].includes(k)))return invalidPlan('UNKNOWN_FLAME_OPTION','spec');
+  if(Object.keys(spec).some(k=>!['family','title','description','axes','data','rowPadding','reversed'].includes(k)))return invalidPlan('UNKNOWN_FLAME_OPTION','spec');
+  if(spec.reversed!==undefined&&typeof spec.reversed!=='boolean')return invalidPlan('BAD_FLAME_DIRECTION','reversed');
   if(!text(spec.title,200)||spec.description!==undefined&&!text(spec.description,1000)||!spec.axes||typeof spec.axes!=='object'||Object.keys(spec.axes).some(k=>k!=='x')||!Array.isArray(spec.data)||spec.data.length>2048)return invalidPlan('BAD_FLAME_SOURCE','spec');
   if((options.hiddenSeriesIds?.length??0)>0||options.stacking!==undefined)return invalidPlan('FLAME_HAS_NO_VISIBILITY_STACKS','options');
   const spans:Span[]=[],byId=new Map<string,Span>();
@@ -34,7 +35,11 @@ export function planFlame(spec:PlanFlameSpec,options:PlanOptions):PlanResult{
     if(!Number.isFinite(self)||self< -tolerance)return invalidPlan('UNREPRESENTABLE_FLAME_DURATION','data['+span.index+']');
     roles.set(span.source.id,{...(span.source.parentId===undefined?{}:{parentId:span.source.parentId}),depth:span.depth!,childCount:span.children.length,selfDuration:Math.max(0,self)});
   }
-  const result=planXRange({family:'xrange',title:spec.title,...(spec.description===undefined?{}:{description:spec.description}),axes:{x:spec.axes.x,y:{type:'category',values:spans.length?Array.from({length:maxDepth+1},(_,depth)=>({id:'depth-'+depth,label:String(depth)})):[]}},series:[{id:'profile',name:spec.title,data:spans.map(({source,depth})=>({id:source.id,label:source.label,rowId:'depth-'+depth,start:source.start,end:source.end}))}],grouping:'overlap',rowPadding:spec.rowPadding??.08},options);
+  const rows = spans.length ? Array.from({length:maxDepth+1}, (_, index) => {
+    const depth = spec.reversed ? maxDepth - index : index;
+    return {id:'depth-'+depth,label:String(depth)};
+  }) : [];
+  const result=planXRange({family:'xrange',title:spec.title,...(spec.description===undefined?{}:{description:spec.description}),axes:{x:spec.axes.x,y:{type:'category',values:rows}},series:[{id:'profile',name:spec.title,data:spans.map(({source,depth})=>({id:source.id,label:source.label,rowId:'depth-'+depth,start:source.start,end:source.end}))}],grouping:'overlap',rowPadding:spec.rowPadding??.08},options);
   if(result.status==='invalid')return result;
   return freezePlan({status:result.status,frame:{...result.frame,family:'flame',legend:[],flame:{maxDepth:spans.length?maxDepth:0,nodeCount:spans.length,rootCount:roots.length},observations:result.frame.observations.map(({group,...point})=>({...point,flame:roles.get(point.id.pointId)!}))}});
 }

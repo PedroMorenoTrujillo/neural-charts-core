@@ -7,6 +7,20 @@ const source:PlanDendrogramSpec={family:'dendrogram',title:'Clusters',unit:'km',
 function frame(spec=source,options:PlanOptions=size){const r=planChart(spec,options);if(r.status==='invalid')throw Error(JSON.stringify(r.diagnostic));return r.frame;}
 const invalid=(spec:unknown,options:unknown=size)=>expect(planChart(spec as PlanSpec,options as PlanOptions).status).toBe('invalid');
 
+test.each(['horizontal','vertical'] as const)('changes %s link shapes while preserving the node positions', orientation => {
+  const spec = {...source, orientation};
+  const orthogonal = frame(spec);
+  const straight = frame({...spec, linkShape:'straight'});
+  const curved = frame({...spec, linkShape:'curved'});
+  expect(straight.observations).toEqual(orthogonal.observations);
+  expect(curved.observations).toEqual(orthogonal.observations);
+  const commandTypes = (result: typeof orthogonal) => result.series[0]!.commands!.slice(0, 3).map(command => command.type);
+  expect(commandTypes(orthogonal)).toEqual(['M','L','L']);
+  expect(commandTypes(straight)).toEqual(['M','L','M']);
+  expect(commandTypes(curved)).toEqual(['M','Q','M']);
+  invalid({...spec, linkShape:'unknown'});
+});
+
 test('retains an exact distance unit and source label when a compact layout abbreviates the label', () => {
   const long = 'Long descriptive branch name that cannot fit in the physical tick label';
   const spec: PlanDendrogramSpec = {

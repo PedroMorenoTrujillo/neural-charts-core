@@ -10,6 +10,8 @@ export interface PlanFlameSpec {
   readonly axes:Readonly<{x:PlanTemporalAxis}>;
   readonly data:readonly PlanFlameSpan[];
   readonly rowPadding?:number;
+  /** Draw the root below its descendants, keeping the time axis unchanged. */
+  readonly reversed?:boolean;
 }
 export interface PlanFlameValue {
   readonly parentId?:string;readonly depth:number;readonly childCount:number;
