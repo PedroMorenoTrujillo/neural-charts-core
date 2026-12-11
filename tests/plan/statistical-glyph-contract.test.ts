@@ -17,6 +17,14 @@ const pyramid = {family: 'columnpyramid', title: 'Counts', axes,
 const hist = {family: 'histogram', title: 'Count', samples: [0,1,2,3,4], binCount: 2} as const;
 const bell = {family: 'bellcurve', title: 'Sample distribution', samples: [0,1,2,3,4]} as const;
 
+it('retains the domain endpoint of each visible dumbbell circle', () => {
+  const result = planComparison({...dumbbell, axes:{...axes, y:{type:'linear', domain:[0,20], nice:false, reversed:true}},
+    series:[{...row, data:[point, {id:'same', x:'two', low:15, high:15}]}]}, size);
+  expect(result).toMatchObject({status:'ok', frame:{series:[{circles:[
+    {pointId:'p', endpoint:'high'}, {pointId:'same', endpoint:'low'},
+  ]}]}});
+});
+
 it('returns original descriptions and rejects family-specific histogram and bell options', () => {
   for (const spec of [hist, bell]) {
     const original = {...spec, description: 'Original measurements'};

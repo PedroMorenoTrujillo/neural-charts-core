@@ -10,6 +10,8 @@ export interface PlanDendrogramSpec {
   readonly root:PlanDendrogramNode;
   readonly unit?:string;
   readonly orientation?:'horizontal'|'vertical';
+  /** Shape of the lines joining clusters. Defaults to orthogonal. */
+  readonly linkShape?:'orthogonal'|'straight'|'curved';
 }
 export interface PlanDendrogramValue {
   readonly type:'leaf'|'cluster';readonly heightMode:'distance'|'topology';

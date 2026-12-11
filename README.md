@@ -6,10 +6,10 @@ Framework-independent chart planning engine. It calculates layout, domains, scal
 
 ## Quick start
 
-Version 0.1.8 requires Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations.
+Version 0.2.0 requires Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations.
 
 ```sh
-npm install @neural-charts/core@0.1.8
+npm install @neural-charts/core@0.2.0
 ```
 
 Call `planChart` with domain data and the available size. The result gives the renderer a frame or a validation diagnostic.
@@ -65,12 +65,19 @@ Motor de planificación de gráficas independiente del framework. Calcula escala
 Usa Node.js 22 o posterior.
 
 ```sh
-npm install @neural-charts/core@0.1.8
+npm install @neural-charts/core@0.2.0
 ```
 
 En el [ejemplo anterior](#quick-start), `planChart` recibe los datos de una serie y el tamaño disponible. Si los datos son válidos, el resultado contiene el plan que dibuja el renderer. Si hay un error de validación, contiene un diagnóstico que la aplicación puede mostrar. Conserva los identificadores al actualizar la serie y usa `null` para una medición ausente.
 
 Consulta la [referencia de planificación](https://github.com/PedroMorenoTrujillo/neural-charts-core/blob/main/docs/core-reference.md) y la [guía de migración](https://github.com/PedroMorenoTrujillo/neural-charts-core/blob/main/docs/type-discriminator-migration.md).
+
+## Optional computation entries / Cálculo opcional
+
+- `@neural-charts/core/density` provides `createLineEnvelope`. It indexes an immutable series sorted by finite X and samples the visible window by keeping its original extrema, IDs and gaps. See `LineEnvelopeWindow` for the output budget.
+- `@neural-charts/core/audio` provides `planSonification`. It creates timed notes and cues without an audio device. A score supports up to 16 tracks with up to 4,096 observations per track.
+- `@neural-charts/core/density` ofrece `createLineEnvelope`. Indexa una serie inmutable ordenada por X finita y selecciona sus extremos, identificadores y huecos originales al explorar una ventana. `LineEnvelopeWindow` define el límite de resultados.
+- `@neural-charts/core/audio` ofrece `planSonification`. Calcula la secuencia temporal de notas y señales sin usar un dispositivo de audio. Una partitura admite hasta 16 pistas de hasta 4 096 observaciones por pista.
 
 ## License
 

@@ -10,6 +10,7 @@ import {createLinearScale} from '../internal/math/linear.js';
 import {defaultPalette} from '../internal/chart/presentation.js';
 import {freezePlan} from './input.js';
 import {circularBounds} from './circular-bounds.js';
+import {planGaugeComposition} from './gauge-composition.js';
 
 const finish=(frame:PlanFrame):PlanResult=>freezePlan({status:frame.observations.length?'ok':'empty',frame});
 const degrees=Math.PI/180;
@@ -23,8 +24,8 @@ function circularPath(frame:RadialFrame,start:number,end:number){
 /** New display envelopes reuse the frozen radial normalization and scalar scale. */
 export function planCircularDisplay(spec:PlanPieSpec|PlanDonutSpec|PlanGaugeSpec,options:PlanOptions):PlanResult{
  const config=options.circular===undefined?{}:options.circular,gauge=spec.family==='gauge';
- if(!config||typeof config!=='object'||Array.isArray(config)||Object.keys(config).some(k=>!['startAngle','endAngle','gaugeStyle','tickCount'].includes(k)))return invalidPlan('BAD_CIRCULAR_OPTIONS','options.circular');
- if(!gauge&&(config.gaugeStyle!==undefined||config.tickCount!==undefined))return invalidPlan('GAUGE_OPTIONS_ONLY','options.circular');
+ if(!config||typeof config!=='object'||Array.isArray(config)||Object.keys(config).some(k=>!['startAngle','endAngle','gaugeStyle','tickCount','gaugeReadings'].includes(k)))return invalidPlan('BAD_CIRCULAR_OPTIONS','options.circular');
+ if(!gauge&&(config.gaugeStyle!==undefined||config.tickCount!==undefined||config.gaugeReadings!==undefined))return invalidPlan('GAUGE_OPTIONS_ONLY','options.circular');
  if(config.gaugeStyle!==undefined&&!['solid','needle'].includes(config.gaugeStyle))return invalidPlan('BAD_GAUGE_STYLE','options.circular.gaugeStyle');
  const needle=gauge&&config.gaugeStyle==='needle';
  if(config.tickCount!==undefined&&(!needle||!Number.isInteger(config.tickCount)||config.tickCount<2||config.tickCount>12))return invalidPlan('BAD_GAUGE_TICK_COUNT','options.circular.tickCount');
@@ -47,6 +48,8 @@ export function planCircularDisplay(spec:PlanPieSpec|PlanDonutSpec|PlanGaugeSpec
   const knownCount=p.data.eligible.length,knownTotal=knownCount?p.data.total:null;
   return finish({schema:'nc-plan/1',family:spec.family,width:side,height:side,title:input.title,description:input.description??'',unit:'',legend,series,observations,grid:[],labels:[],circular,radialSummary:{knownTotal,overflow:knownCount>0&&p.data.total===null,missingCount:p.data.missing,hiddenCount:p.data.hidden,knownCount,percentageBasis:p.data.missing?'known-visible-subtotal':'complete-visible-total'},...(spec.family==='donut'?{annotations:[{x:p.frame.cx,y:p.frame.cy,text:knownTotal===null?'—':String(knownTotal),role:'value' as const}]}:{})});
  }
+ if(spec.readings!==undefined)return planGaugeComposition(spec,config,side,{from,span,startAngle:start,endAngle:end},hidden);
+ if(config.gaugeReadings!==undefined)return invalidPlan('GAUGE_COMPOSITION_REQUIRED','options.circular.gaugeReadings');
  if(hidden.length)return invalidPlan('GAUGE_HAS_NO_LEGEND','options.hiddenSeriesIds');
  const checked=validateGauge(spec);if(checked.status==='invalid')return checked;const input=checked.value;
  const normalized=createLinearScale(input.domain,[0,1],true);if(normalized.status==='invalid')return normalized;

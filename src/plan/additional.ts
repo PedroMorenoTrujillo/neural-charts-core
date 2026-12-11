@@ -10,12 +10,13 @@ import {projectScatter} from '../scatter/geometry.js';
 import {createLinearScale} from '../internal/math/linear.js';
 import {selectNumericTicks} from '../internal/math/numeric-ticks.js';
 import {defaultPalette} from '../internal/chart/presentation.js';
-import type {PlanPieSpec,PlanDonutSpec,PlanGaugeSpec,PlanBubbleSpec,PlanScatterSpec,PlanBubbleSeries,PlanResult,PlanFrame,PlanSeries,PlanObservation,PlanViewportConfig,PlanReference,PlanCircle,PlanCommand} from '../public/plan-types.js';
+import type {PlanPieSpec,PlanDonutSpec,PlanSingleGaugeSpec,PlanBubbleSpec,PlanScatterSpec,PlanBubbleSeries,PlanResult,PlanFrame,PlanSeries,PlanObservation,PlanViewportConfig,PlanReference,PlanCircle,PlanCommand} from '../public/plan-types.js';
 import {freezePlan} from './input.js';
 import {preparePlanViewport,planViewportState} from './viewport.js';
 import {withViewportDomains} from '../internal/interaction/viewport-axes.js';
 import {withPlanReferences,type PlanReferenceContext} from './references.js';
 import type {PlanReferenceBand} from '../public/reference-band-plan-types.js';
+import {prepareScatterJitter, validScatterJitter} from './scatter-jitter.js';
 
 const finish=(frame:PlanFrame,references?:readonly PlanReference[],context?:PlanReferenceContext,bands?:readonly PlanReferenceBand[]):PlanResult=>freezePlan({status:frame.observations.length?'ok':'empty',frame:withPlanReferences(frame,references,context,bands)});
 export interface ScatterFrameContext{
@@ -26,7 +27,7 @@ export interface ScatterFrameContext{
 export type ScatterFrameTransform=(frame:PlanFrame,context:ScatterFrameContext)=>PlanFrame;
 
 /** Family orchestration over the existing radial/gauge/scatter calculation owners. */
-export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanGaugeSpec|PlanBubbleSpec|PlanScatterSpec,width:number,height:number,hidden:readonly string[],viewport?:PlanViewportConfig,references?:readonly PlanReference[],transform?:ScatterFrameTransform,bands?:readonly PlanReferenceBand[]):PlanResult {
+export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanSingleGaugeSpec|PlanBubbleSpec|PlanScatterSpec,width:number,height:number,hidden:readonly string[],viewport?:PlanViewportConfig,references?:readonly PlanReference[],transform?:ScatterFrameTransform,bands?:readonly PlanReferenceBand[],includeContinuousPlot=false):PlanResult {
   const palette=defaultPalette('light',false).series;
   if(spec.family==='pie'||spec.family==='donut'){
     if(Array.isArray(spec.data)&&spec.data.length>16)return invalidPlan('SLICE_LIMIT','data');
@@ -62,6 +63,7 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanGaugeSpec|Plan
   const scatter=spec.family==='scatter',source=spec.series;
   const connectPoints = scatter ? spec.connectPoints : undefined;
   if (connectPoints !== undefined && typeof connectPoints !== 'boolean') return invalidPlan('BAD_SCATTER_PATH', 'spec.connectPoints');
+  if (scatter && spec.jitter !== undefined && !validScatterJitter(spec.jitter)) return invalidPlan('BAD_SCATTER_JITTER', 'spec.jitter');
   if(!Array.isArray(source)||source.length>16||source.reduce((n,s)=>n+(Array.isArray(s?.data)?s.data.length:10001),0)>10000)return invalidPlan('INPUT_LIMIT','series');
   const sizes=new Map<string,{z:number;label:string}>();let maximum=0;
   for(const s of source){
@@ -89,24 +91,33 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanGaugeSpec|Plan
   if(view?.value.y){yt=selectNumericTicks(scoped.y!,{nice:false,targetCount:input.axes.y.ticks?.targetCount??5});if(yt.status==='invalid')return yt;}
   const px=Math.min(48,width/4),py=Math.min(48,height/4),xr:readonly[number,number]=input.axes.x.reversed?[width-px,px]:[px,width-px],yr:readonly[number,number]=input.axes.y.reversed?[py,height-py]:[height-py,py];
   const x=createLinearScale(xt.value.domain,xr,true),y=createLinearScale(yt.value.domain,yr,true);if(x.status==='invalid')return x;if(y.status==='invalid')return y;
-  const projected=projectScatter(data.value,state,{plot:{x:px,y:py,width:width-2*px,height:height-2*py},tooSmall:false,x:{domain:xt.value.domain},y:{domain:yt.value.domain},mapX:v=>x.value.map(v),mapY:v=>y.value.map(v)});if(projected.status==='invalid')return projected;
+  const plot={x:px,y:py,width:width-2*px,height:height-2*py};
+  const jitter = scatter ? prepareScatterJitter(spec.jitter, plot) : undefined;
+  const projected=projectScatter(data.value,state,{plot,tooSmall:false,x:{domain:xt.value.domain},y:{domain:yt.value.domain},mapX:v=>x.value.map(v),mapY:v=>y.value.map(v)});if(projected.status==='invalid')return projected;
   const series:PlanSeries[]=[],observations:PlanObservation[]=[];
   for(const s of projected.value.series){
-    const color=legend.find(item=>item.id===s.series.spec.id)!.color,circles:PlanCircle[]=[];
-    for(const p of s.targets){const size=sizes.get(JSON.stringify([s.series.spec.id,p.point.id]))!,radius=scatter?p.radius:size.z>0?Math.min(44,width/4,height/4)*Math.max(6/44,Math.sqrt(size.z/maximum)):0;
-      circles.push({pointId:p.point.id,cx:p.x,cy:p.y,radius});observations.push({id:{seriesId:s.series.spec.id,pointId:p.point.id},label:size.label,seriesName:s.series.spec.name,value:p.point.y,x:p.x,y:p.y,color,xValue:p.point.x,...(scatter?{}:{sizeValue:size.z}),hit:{type:'circle',cx:p.x,cy:p.y,radius}});
-    }
+    const seriesId = s.series.spec.id;
+    const color=legend.find(item=>item.id===seriesId)!.color,circles:PlanCircle[]=[];
     const commands: PlanCommand[] | undefined = connectPoints ? [] : undefined;
-    if (commands) {
-      let previous = -2;
-      for (const target of s.targets) {
-        const index = s.series.byId.get(target.point.id)!;
-        commands.push({type: index === previous + 1 ? 'L' : 'M', x: target.x, y: target.y});
+    let previous = -2;
+    for (const target of s.targets) {
+      const {point} = target;
+      const size=sizes.get(JSON.stringify([seriesId,point.id]))!,radius=scatter?target.radius:size.z>0?Math.min(44,width/4,height/4)*Math.max(6/44,Math.sqrt(size.z/maximum)):0;
+      const {x, y} = jitter?.(seriesId, point.id, target.x, target.y) ?? target;
+      circles.push({pointId:point.id,cx:x,cy:y,radius});
+      observations.push({id:{seriesId,pointId:point.id},label:size.label,seriesName:s.series.spec.name,value:point.y,x,y,color,xValue:point.x,...(scatter?{}:{sizeValue:size.z}),hit:{type:'circle',cx:x,cy:y,radius}});
+      if (commands) {
+        const index = s.series.byId.get(point.id)!;
+        commands.push({type: index === previous + 1 ? 'L' : 'M', x, y});
         previous = index;
       }
     }
     series.push({id:s.series.spec.id,name:s.series.spec.name,color,circles,...(commands ? {commands} : {})});
   }
-  const plot={x:px,y:py,width:width-2*px,height:height-2*py},frame:PlanFrame={...base,series,observations,labels:xt.value.ticks.map(v=>({x:x.value.map(v)!,label:String(v),value:v,type:'number' as const})),grid:yt.value.ticks.map(v=>({y:y.value.map(v)!,label:String(v),value:v,type:'number' as const})),...(view?{viewport:planViewportState(view,{x:xt.value.domain,y:yt.value.domain},input.axes,plot)!}:{})};
+  const continuousPlot: PlanFrame['continuousPlot'] = includeContinuousPlot && scatter ? {
+    x: {domain:xt.value.domain, range:xr, type:'number'},
+    y: {domain:yt.value.domain, range:yr, type:'number'},
+  } : undefined;
+  const frame:PlanFrame={...base,series,observations,labels:xt.value.ticks.map(v=>({x:x.value.map(v)!,label:String(v),value:v,type:'number' as const})),grid:yt.value.ticks.map(v=>({y:y.value.map(v)!,label:String(v),value:v,type:'number' as const})),...(continuousPlot?{continuousPlot}:{}),...(view?{viewport:planViewportState(view,{x:xt.value.domain,y:yt.value.domain},input.axes,plot)!}:{})};
   return finish(transform?transform(frame,{plot,xDomain:xt.value.domain,yDomain:yt.value.domain,mapX:x.value.map,mapY:y.value.map}):frame,references,!data.value.series.some(series=>!hidden.includes(series.spec.id)&&series.paired.length>0)?undefined:{plot,domains:{x:xt.value.domain,y:yt.value.domain},mapX:value=>typeof value==='number'?x.value.map(value):null,mapY:y.value.map,bandSourceAxes:input.axes},bands);
 }

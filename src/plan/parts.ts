@@ -48,7 +48,7 @@ function clipEdge(a:Vertex,b:Vertex,plot:Plot):readonly [Vertex,Vertex]|null{
  * Ambiguous near-collinear intersections are rejected conservatively. A finite
  * candidate budget bounds pathological sweeps without accepting unchecked data.
  */
-function validatePolygon(points:readonly Vertex[],path:string):void{
+export function validatePolygon(points:readonly Vertex[],path:string):void{
   if(points.length<3)fail(path,'POLYGON_REQUIRES_THREE_VERTICES');
   const origin=points[0]!;let sx=0,sy=0;
   for(const p of points){const dx=p.x-origin.x,dy=p.y-origin.y;sx=Math.max(sx,Number.isFinite(dx)?Math.abs(dx):Math.max(Math.abs(p.x),Math.abs(origin.x)));sy=Math.max(sy,Number.isFinite(dy)?Math.abs(dy):Math.max(Math.abs(p.y),Math.abs(origin.y)));}
@@ -74,6 +74,16 @@ function validatePolygon(points:readonly Vertex[],path:string):void{
     }
     active.push(edge);
   }
+}
+
+export function projectPolygonGeometry(vertices:readonly Vertex[],plot:Plot):Readonly<{commands:readonly PlanCommand[];areaCommands:readonly PlanCommand[]}>{
+  const clipped=clipPolygon(vertices,plot),commands:PlanCommand[]=[];
+  for(let i=0;i<vertices.length;i++){
+    const edge=clipEdge(vertices[i]!,vertices[(i+1)%vertices.length]!,plot);
+    if(edge)commands.push({type:'M',...edge[0]},{type:'L',...edge[1]});
+  }
+  const areaCommands:PlanCommand[]=clipped.length?[...clipped.map((v,i):PlanCommand=>({type:i?'L':'M',...v})),{type:'Z'}]:[];
+  return {commands,areaCommands};
 }
 
 export function planParts(spec:PlanVariablePieSpec|PlanItemSpec|PlanPolygonSpec,options:PlanOptions,references?:readonly PlanReference[]):PlanResult{
@@ -106,11 +116,9 @@ export function planParts(spec:PlanVariablePieSpec|PlanItemSpec|PlanPolygonSpec,
         for(const s of polygons){
           if(hidden.includes(s.id))continue;
           const paintColor=frame.legend.find(item=>item.id===s.id)!.color;
-          const vertices=s.data.map(p=>({x:mapX(p.x)!,y:mapY(p.y)!})),clipped=clipPolygon(vertices,plot),commands:PlanCommand[]=[],circles:PlanCircle[]=[];
-          for(let i=0;i<vertices.length;i++){const edge=clipEdge(vertices[i]!,vertices[(i+1)%vertices.length]!,plot);if(edge)commands.push({type:'M',...edge[0]},{type:'L',...edge[1]});}
+          const vertices=s.data.map(p=>({x:mapX(p.x)!,y:mapY(p.y)!})),geometry=projectPolygonGeometry(vertices,plot),circles:PlanCircle[]=[];
           for(const [i,p]of s.data.entries()){const v=vertices[i]!;if(v.x<plot.x||v.x>plot.x+plot.width||v.y<plot.y||v.y>plot.y+plot.height)continue;circles.push({pointId:p.id,cx:v.x,cy:v.y,radius:3});observations.push({id:{seriesId:s.id,pointId:p.id},label:formatAxis(p.x,type,null,labels),seriesName:s.name,value:p.y,xValue:p.x,x:v.x,y:v.y,color:paintColor,hit:{type:'circle',cx:v.x,cy:v.y,radius:4}});}
-          const areaCommands:PlanCommand[]=clipped.length?[...clipped.map((v,i):PlanCommand=>({type:i?'L':'M',...v})),{type:'Z'}]:[];
-          series.push({id:s.id,name:s.name,color:paintColor,commands,areaCommands,circles});
+          series.push({id:s.id,name:s.name,color:paintColor,...geometry,circles});
         }
         return {...frame,family:'polygon',series,observations};
       });

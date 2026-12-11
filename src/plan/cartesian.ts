@@ -9,6 +9,7 @@ import {projectLine} from '../line/geometry.js';
 import {validateColumn} from '../column/validate.js';
 import {normalizeColumn,columnDomain} from '../column/normalize.js';
 import {projectColumn} from '../column/geometry.js';
+import {readColumnPlacement} from '../column/placement.js';
 import {validateStacked} from '../stacked/validate.js';
 import {stackedDomain,projectStacked} from '../stacked/geometry.js';
 import {selectNumericTicks} from '../internal/math/numeric-ticks.js';
@@ -30,6 +31,7 @@ import {planLogarithmic} from './logarithmic.js';
 import {prepareOwnedLine} from './prepared-line.js';
 import {projectPlanLine, type PlanLineProjection} from './line-projection.js';
 import {lineObservationMetadata} from './line-observation.js';
+import {isSimpleTransposableCartesian,transposeCartesianFrame} from './cartesian-orientation.js';
 
 
 /** Cartesian-only public entry. It shares the certified planners without retaining radial/graph families. */
@@ -44,9 +46,17 @@ export function planOwnedCartesianChart(value:PlanSpec,options:PlanOptions):Plan
 function planCartesian(value:PlanSpec,options:PlanOptions,owned:boolean):PlanResult {
   try {
     const ownedOptions=owned?options:ownPlanInput(options) as PlanOptions;
-    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(k=>!['width','height','hiddenSeriesIds','stacking','stackGroups','centerGap','viewport','references','referenceBands','scales','capacity'].includes(k)))return invalidPlan('UNKNOWN_OPTION','options');
+    if(!ownedOptions||typeof ownedOptions!=='object'||Object.keys(ownedOptions).some(k=>!['width','height','hiddenSeriesIds','stacking','stackGroups','centerGap','columnPlacement','viewport','references','referenceBands','scales','capacity','includeContinuousPlot','transposeCartesian'].includes(k)))return invalidPlan('UNKNOWN_OPTION','options');
+    if(ownedOptions.includeContinuousPlot!==undefined&&typeof ownedOptions.includeContinuousPlot!=='boolean')return invalidPlan('BAD_PLOT_PROJECTION','options.includeContinuousPlot');
     const capacity=planCapacity(ownedOptions.capacity),spec=owned?value:ownPlanInput(value,capacity) as PlanSpec,{width,height}=ownedOptions,hidden=ownedOptions.hiddenSeriesIds??[];
     if(!Number.isFinite(width)||!Number.isFinite(height)||width<64||height<64||width>10000||height>10000)return invalidPlan('BAD_VIEWPORT','options');
+    const {transposeCartesian, ...ordinary} = ownedOptions;
+    if (transposeCartesian !== undefined && typeof transposeCartesian !== 'boolean') return invalidPlan('BAD_CARTESIAN_ORIENTATION','options.transposeCartesian');
+    if (transposeCartesian) {
+      if (!isSimpleTransposableCartesian(spec?.family)) return invalidPlan('UNSUPPORTED_CARTESIAN_ORIENTATION','options.transposeCartesian');
+      const result = planCartesian(spec, {...ordinary,width:height,height:width}, true);
+      return result.status === 'invalid' ? result : freezePlan({...result,frame:transposeCartesianFrame(result.frame)});
+    }
     const seriesLimit = planSeriesLimit(spec?.family, ownedOptions.stacking);
     if(!Array.isArray(hidden)||hidden.length>seriesLimit||hidden.some(id=>typeof id!=='string'||!id||id.length>256)||new Set(hidden).size!==hidden.length)return invalidPlan('BAD_VISIBILITY','options.hiddenSeriesIds');
     if(!spec||!['line','area','areaspline','spline','column'].includes(spec.family))return invalidPlan('UNSUPPORTED_FAMILY','family');
@@ -57,7 +67,8 @@ function planCartesian(value:PlanSpec,options:PlanOptions,owned:boolean):PlanRes
         return invalidPlan('CENTER_GAP_REQUIRES_HORIZONTAL_STACK', 'options.centerGap');
       }
     }
-    if(ownedOptions.scales)return planLogarithmic(spec,ownedOptions);
+    if(ownedOptions.columnPlacement!==undefined&&(spec.family!=='column'||ownedOptions.stacking!==undefined||ownedOptions.scales!==undefined||ownedOptions.stackGroups!==undefined))return invalidPlan('COLUMN_PLACEMENT_REQUIRES_UNSTACKED_COLUMNS','options.columnPlacement');
+    if(ownedOptions.scales)return planLogarithmic(spec,ordinary);
     const checkedBands=validatePlanReferenceBands(ownedOptions.referenceBands,spec);if(checkedBands.status==='invalid')return checkedBands;
     const checkedReferences=validatePlanReferences(ownedOptions.references,spec);if(checkedReferences.status==='invalid')return checkedReferences;const references=checkedReferences.value;
     if(ownedOptions.stacking!==undefined&&(!['column','area','areaspline'].includes(spec.family)||!['sum','percent'].includes(ownedOptions.stacking)))return invalidPlan('BAD_STACK_MODE','options.stacking');
@@ -119,12 +130,17 @@ function planCartesian(value:PlanSpec,options:PlanOptions,owned:boolean):PlanRes
       }
       const values=xa.type==='category'?xa.values.map(c=>c.id):(xt?.value.ticks??[]);
       const labels=values.flatMap(v=>{const x=p.mapX(v);return x===null||x<plot.x||x>plot.x+plot.width?[]:[{x,label:formatAxis(v,xa.type,interval,data.labels),...(typeof v==='number'?{value:v,type:xa.type==='time'?'time' as const:'number' as const}:{})}];});
-      return finish({...base,series,observations,labels,grid:yt.value.ticks.map(v=>({y:p.mapY(v)!,label:String(v),value:v,type:'number' as const})),...(view?{viewport:planViewportState(view,{x:xt?.value.domain??domains.value.x,y:yt.value.domain},input.axes,plot)!}:{})},references===undefined&&checkedBands.value===undefined||!p.series.some(series=>series.series.valid.length>0)?undefined:{plot,domains:{x:xt?.value.domain??domains.value.x,y:yt.value.domain},mapX:p.mapX,mapY:p.mapY,bandSourceAxes:input.axes,...(xa.type==='category'?{categories:referenceCategories(xa.values,plot,p.mapX)}:{})});
+      const continuousPlot: PlanFrame['continuousPlot'] = ownedOptions.includeContinuousPlot && xt && xa.type !== 'category' && !filled ? {
+        x: {domain:xt.value.domain, range:[p.mapX(xt.value.domain[0])!,p.mapX(xt.value.domain[1])!], type:xa.type==='time'?'time':'number'},
+        y: {domain:yt.value.domain, range:[p.mapY(yt.value.domain[0])!,p.mapY(yt.value.domain[1])!], type:'number'},
+      } : undefined;
+      return finish({...base,series,observations,labels,grid:yt.value.ticks.map(v=>({y:p.mapY(v)!,label:String(v),value:v,type:'number' as const})),...(continuousPlot?{continuousPlot}:{}),...(view?{viewport:planViewportState(view,{x:xt?.value.domain??domains.value.x,y:yt.value.domain},input.axes,plot)!}:{})},references===undefined&&checkedBands.value===undefined||!p.series.some(series=>series.series.valid.length>0)?undefined:{plot,domains:{x:xt?.value.domain??domains.value.x,y:yt.value.domain},mapX:p.mapX,mapY:p.mapY,bandSourceAxes:input.axes,...(xa.type==='category'?{categories:referenceCategories(xa.values,plot,p.mapX)}:{})});
     }
     const stacking=ownedOptions.stacking;
     const referenceInput=references===undefined?spec:{...spec,references};
     const checked=stacking?validateStacked({...referenceInput,family:'stacked',stacking}):validateColumn(referenceInput);if(checked.status==='invalid')return checked;
     const input=checked.value,data=normalizeColumn(input),domain=stacking?stackedDomain(data,state,stacking):columnDomain(data,state),legend=planLegend(input.series,palette,hidden);
+    const placement=readColumnPlacement(ownedOptions.columnPlacement,ownedOptions.columnPlacement===undefined?[]:input.series.map(s=>s.id));if(placement.status==='invalid')return placement;
     if(domain.status==='invalid')return domain;
     if(hidden.some(id=>!input.series.some(s=>s.id===id)))return invalidPlan('UNKNOWN_SERIES','options.hiddenSeriesIds');
     // A normalized percentage-axis caption is not a unit of the raw values.
@@ -136,7 +152,7 @@ function planCartesian(value:PlanSpec,options:PlanOptions,owned:boolean):PlanRes
     if(view?.value.y){ticks=selectNumericTicks(scoped.y!,{nice:false,targetCount:input.axes.y.ticks?.targetCount??5});if(ticks.status==='invalid')return ticks;}
     const window=view?.value.x?viewportCategoryWindow(view.value.x)??undefined:undefined;
     const stacked=stacking?projectStacked(data,state,plot,ticks.value.domain,stacking,window,ownedOptions.centerGap):null;
-    const projected=stacked??projectColumn(data,state,plot,ticks.value.domain,window);if(projected.status==='invalid')return projected;
+    const projected=stacked??projectColumn(data,state,plot,ticks.value.domain,window,undefined,placement.value);if(projected.status==='invalid')return projected;
     const p=projected.value,series:PlanSeries[]=[],observations:PlanObservation[]=[];
     if(stacked?.status==='ok'&&stacking==='percent')for(const category of stacked.value.stack.categories.values()){
       if(!category.complete&&p.bands.center(category.id)!==null)return invalidPlan('INCOMPLETE_PERCENT_CATEGORY','series','Percent stacking requires a known value for every visible series in each displayed category. Category '+category.id+' has a missing value; use sum stacking or complete the data without treating null as zero.');

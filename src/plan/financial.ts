@@ -1,5 +1,5 @@
 import { invalidPlan } from './diagnostics.js';
-import type {PlanFinancialSpec,PlanFinancialPoint,PlanFinancialSeries,PlanFinancialParameters,PlanFinancialValue} from '../public/financial-plan-types.js';
+import type {PlanFinancialOverlay,PlanFinancialSpec,PlanFinancialPoint,PlanFinancialSeries,PlanFinancialParameters,PlanFinancialValue} from '../public/financial-plan-types.js';
 import type {PlanOptions,PlanResult,PlanFrame,PlanSeries,PlanObservation,PlanCommand,PlanBar,PlanCircle,PlanLineSpec,PlanAnnotation} from '../public/plan-types.js';
 import {financialFamilies,financialParameterKeys} from '../public/financial-plan-types.js';
 import {planCartesianChart} from './cartesian.js';
@@ -7,13 +7,41 @@ import {ownPlanInput,freezePlan} from './input.js';
 import {planCapacity} from './capacity.js';
 import {financialIndicators,type FinancialCalculation} from './financial-indicators.js';
 import {createLinearScale} from '../internal/math/linear.js';
+import {selectNumericTicks} from '../internal/math/numeric-ticks.js';
 import {defaultPalette} from '../internal/chart/presentation.js';
+import {createFinancialTimeScale,isTimeRange} from './financial-time-scale.js';
+import {elapsedFinancialWindow,rawFinancialWindow} from './financial-time-viewport.js';
+import {withPlanReferences} from './references.js';
 
 const rawFamilies=new Set(['ohlc','hlc','candlestick','hollowcandlestick','heikinashi','renko','pointandfigure','flags','vbp']);
+const candleFamilies=new Set(['candlestick','hollowcandlestick','heikinashi','renko']);
+const overlayFamilies=new Set(['candlestick','hollowcandlestick','ohlc','hlc']);
+function validateOverlays(spec:PlanFinancialSpec,ids:Set<string>):void {
+  if(spec.financialOverlays===undefined)return;
+  const overlays=spec.financialOverlays;
+  if(!overlayFamilies.has(spec.family)||!Array.isArray(overlays)||overlays.length>6||ids.size+overlays.length>16)
+    throw Error('BAD_FINANCIAL_OVERLAYS');
+  const sources=new Set(ids);
+  for(const item of overlays){
+    if(!item||Object.keys(item).some(key=>!['id','name','kind','sourceSeriesId','period','index','color'].includes(key))||
+      typeof item.id!=='string'||!item.id||item.id.length>64||ids.has(item.id)||typeof item.name!=='string'||
+      !item.name.trim()||item.name.length>200||!sources.has(item.sourceSeriesId)||!['sma','ema','wma'].includes(item.kind)||
+      !Number.isInteger(item.period)||item.period<1||item.period>4096||
+      (item.index!==undefined&&!['open','high','low','close'].includes(item.index))||
+      (item.color!==undefined&&(typeof item.color!=='string'||!/^#[\da-f]{6}$/i.test(item.color))))
+      throw Error('BAD_FINANCIAL_OVERLAY');
+    ids.add(item.id);
+  }
+}
 function validate(spec:PlanFinancialSpec,options:PlanOptions):void {
   const capacity=planCapacity(options.capacity);
   if(!spec||!financialFamilies.includes(spec.family)||typeof spec.title!=='string'||!spec.axes||!spec.axes.x||!['time','linear'].includes(spec.axes.x.type)||!spec.axes.y||spec.axes.y.type!=='linear')throw Error('BAD_FINANCIAL_SPEC');
-  if(Object.keys(spec).some(k=>!['family','title','description','axes','series','parameters'].includes(k))||!Array.isArray(spec.series)||spec.series.length>16)throw Error('BAD_FINANCIAL_SPEC');
+  if(Object.keys(spec).some(k=>!['family','title','description','axes','series','parameters','candleWidth','maxCandleWidth','candleWidthBy','financialOverlays'].includes(k))||!Array.isArray(spec.series)||spec.series.length>16)throw Error('BAD_FINANCIAL_SPEC');
+  for(const key of ['candleWidth','maxCandleWidth'] as const){
+    const value=spec[key];
+    if(value!==undefined&&(!candleFamilies.has(spec.family)||!Number.isFinite(value)||value<.25||value>1024))throw Error('BAD_CANDLE_WIDTH');
+  }
+  if(spec.candleWidthBy!==undefined&&(!candleFamilies.has(spec.family)||!['equal','volume'].includes(spec.candleWidthBy)))throw Error('BAD_CANDLE_WIDTH_MODE');
   let count=0;const ids=new Set<string>();
   for(const s of spec.series){if(!s||typeof s.id!=='string'||!s.id||s.id.length>64||typeof s.name!=='string'||ids.has(s.id)||!Array.isArray(s.data)||Object.keys(s).some(k=>!['id','name','data','color'].includes(k)))throw Error('BAD_FINANCIAL_SERIES');ids.add(s.id);let previous=-Infinity;const points=new Set<string>();
     for(const p of s.data){if(++count>capacity.points)throw Error('INPUT_LIMIT');if(!p||typeof p.id!=='string'||!p.id||p.id.length>64||points.has(p.id)||!Number.isFinite(p.x)||p.x<=previous||Object.keys(p).some(k=>!['id','x','open','high','low','close','volume','title','text'].includes(k)))throw Error('BAD_FINANCIAL_POINT');previous=p.x;points.add(p.id);
@@ -41,7 +69,30 @@ function validate(spec:PlanFinancialSpec,options:PlanOptions):void {
   if (parameters.swingSource !== undefined && !['price','high-low'].includes(parameters.swingSource)) throw Error('BAD_SWING_SOURCE');
   if (parameters.sarInitialization !== undefined && !['first-session','two-sessions'].includes(parameters.sarInitialization)) throw Error('BAD_SAR_INITIALIZATION');
   if(parameters.index!==undefined&&!['open','high','low','close'].includes(parameters.index))throw Error('BAD_FINANCIAL_INDEX');
+  validateOverlays(spec,ids);
   const hidden=options.hiddenSeriesIds??[];if(hidden.some(id=>!ids.has(id)))throw Error('UNKNOWN_SERIES');
+}
+
+function overlaySeries(
+  overlay:PlanFinancialOverlay, source:PlanFinancialSeries, color:string, timeAxis:boolean,
+  position:(point:PlanFinancialPoint,value:number)=>{x:number;y:number}|undefined,
+  visible:(point:{x:number;y:number})=>boolean,observations:PlanObservation[],
+):PlanSeries {
+  const calculation=financialIndicators(overlay.kind,source.data,{period:overlay.period,index:overlay.index??'close'}),commands:PlanCommand[]=[];
+  let open=false;
+  for(const [index,value] of calculation.components[calculation.primary]!.entries()){
+    const point=source.data[index]!;
+    if(value===null){open=false;continue;}
+    if(!Number.isFinite(value))throw Error('UNREPRESENTABLE_FINANCIAL_VALUE');
+    const xy=position(point,value);
+    if(!xy){open=false;continue;}
+    commands.push({type:open?'L':'M',...xy});
+    open=true;
+    if(visible(xy))observations.push({id:{seriesId:overlay.id,pointId:point.id},
+      label:timeAxis?new Date(point.x).toISOString():String(point.x),seriesName:overlay.name,
+      value,xValue:point.x,...xy,color,group:{key:JSON.stringify(['financial',point.x]),label:String(point.x),coordinate:xy.x}});
+  }
+  return {id:overlay.id,name:overlay.name,color,commands};
 }
 function heikin(data:readonly PlanFinancialPoint[]):PlanFinancialPoint[]{
   let previous:PlanFinancialPoint|undefined;return data.map(p=>{if(p.close===null){previous=undefined;return p;}const close=p.open!/4+p.high!/4+p.low!/4+p.close/4,open=previous?previous.open!/2+previous.close!/2:p.open!/2+p.close/2;return previous={...p,open,close,high:Math.max(p.high!,open,close),low:Math.min(p.low!,open,close)};});
@@ -62,7 +113,8 @@ function pointFigure(data:readonly PlanFinancialPoint[],parameters:PlanFinancial
 }
 interface Computed {source:PlanFinancialSeries;points:readonly DerivedPoint[];calculation?:FinancialCalculation;}
 function financialXAxis(spec:PlanFinancialSpec,coordinates:readonly number[],ordinal:boolean,padded:boolean):PlanFinancialSpec['axes']['x']{
-  const axis:PlanFinancialSpec['axes']['x']=ordinal?{type:'linear'}:spec.axes.x;
+  const {breaks:_breaks,...configured}=spec.axes.x;
+  const axis:PlanFinancialSpec['axes']['x']=ordinal?{type:'linear'}:configured;
   if(!padded||axis.domain!==undefined||coordinates.length<2)return axis;
   let gap=Infinity;for(let i=1;i<coordinates.length;i++)gap=Math.min(gap,coordinates[i]!-coordinates[i-1]!);
   let minimum=coordinates[0]!-gap/2,maximum=coordinates.at(-1)!+gap/2;
@@ -84,7 +136,13 @@ export function planFinancialChart(input:PlanFinancialSpec,configuration:PlanOpt
   try {
     const options=ownPlanInput(configuration) as PlanOptions,capacity=planCapacity(options.capacity),spec=ownPlanInput(input,capacity) as PlanFinancialSpec;
     if(Object.keys(options).some(k=>!['width','height','viewport','hiddenSeriesIds','references','referenceBands','capacity'].includes(k)))return invalidPlan('UNSUPPORTED_FINANCIAL_OPTION','options');
-    validate(spec,options);if(spec.family==='vbp')return volumeProfile(spec,options);
+    validate(spec,options);
+    const timeBreaks=spec.axes.x.breaks;
+    if(timeBreaks!==undefined){
+      if(spec.axes.x.type!=='time'||['vbp','renko','pointandfigure'].includes(spec.family))return invalidPlan('FINANCIAL_TIME_BREAKS_REQUIRE_TIME_AXIS','axes.x.breaks');
+      if(!Array.isArray(timeBreaks)||timeBreaks.length>512||!timeBreaks.every(isTimeRange))return invalidPlan('BAD_FINANCIAL_TIME_BREAKS','axes.x.breaks');
+    }
+    if(spec.family==='vbp')return volumeProfile(spec,options);
     const hidden=new Set(options.hiddenSeriesIds??[]),palette=defaultPalette('light',false).series,computed:Computed[]=spec.series.filter(s=>!hidden.has(s.id)).map(source=>({source,points:spec.family==='heikinashi'?heikin(source.data):spec.family==='renko'?bricks(source.data,spec.parameters??{},capacity.points):spec.family==='pointandfigure'?pointFigure(source.data,spec.parameters??{},capacity.points):source.data,...(!rawFamilies.has(spec.family)?{calculation:financialIndicators(spec.family,source.data,spec.parameters)}:{})}));
     const ordinal=spec.family==='renko'||spec.family==='pointandfigure',grouped=['ohlc','hlc','candlestick','hollowcandlestick','heikinashi','renko','pointandfigure'].includes(spec.family);
     const intervals = new Map<Computed, number>();
@@ -115,13 +173,36 @@ export function planFinancialChart(input:PlanFinancialSpec,configuration:PlanOpt
     const projected=planCartesianChart(helper as PlanLineSpec,{...options,hiddenSeriesIds:[],viewport:options.viewport??{axes:'xy'},capacity:{...options.capacity,points:Math.max(sorted.length,capacity.points)}});
     if(projected.status==='invalid')return projected;
     const base=projected.frame,legend=spec.series.map((s,i)=>({id:s.id,name:s.name,color:s.color??palette[i%palette.length]!,visible:!hidden.has(s.id)}));
+    const overlays=spec.financialOverlays??[];
+    for(const [index,item] of overlays.entries())legend.push({id:item.id,name:item.name,
+      color:item.color??palette[(spec.series.length+index)%palette.length]!,visible:!hidden.has(item.id)&&!hidden.has(item.sourceSeriesId)});
     if(!base.viewport||!Number.isFinite(minimum))return freezePlan({status:'empty',frame:{...base,family:spec.family,legend,series:[],observations:[],financial:{layout:ordinal?'ordinal':rawFamilies.has(spec.family)?'price':'indicator'}}});
-    const plot=base.viewport.plot!,xd=base.viewport.displayed.x!,yd=base.viewport.displayed.y!,xScale=createLinearScale(xd,[plot.x,plot.x+plot.width],false),yScale=createLinearScale(yd,base.viewport.reversed.y?[plot.y,plot.y+plot.height]:[plot.y+plot.height,plot.y],false);
+    const plot=base.viewport.plot!,xd=base.viewport.displayed.x!,yd=base.viewport.displayed.y!;
+    const xAxis=base.viewport.bounds.x;
+    const compiled=timeBreaks?.length&&xAxis.type==='time'&&isTimeRange(xAxis.domain)?createFinancialTimeScale(xAxis.domain,timeBreaks):undefined;
+    const discontinuous=compiled?.breaks.length?compiled:undefined;
+    const numericX=discontinuous?elapsedFinancialWindow(discontinuous,xd):xd;
+    if(!numericX)return invalidPlan('EMPTY_FINANCIAL_TIME_WINDOW','options.viewport.value.x');
+    const xScale=createLinearScale(numericX,[plot.x,plot.x+plot.width],false),yScale=createLinearScale(yd,base.viewport.reversed.y?[plot.y,plot.y+plot.height]:[plot.y+plot.height,plot.y],false);
     if(xScale.status==='invalid')return xScale;if(yScale.status==='invalid')return yScale;
-    const x=(v:number)=>xScale.value.map(v),y=(v:number)=>yScale.value.map(v),series:PlanSeries[]=[],observations:PlanObservation[]=[];
+    const x=discontinuous?(v:number)=>{const elapsed=discontinuous.toElapsed(v);return elapsed===null?null:xScale.value.map(elapsed);}:xScale.value.map;
+    const y=(v:number)=>yScale.value.map(v),series:PlanSeries[]=[],observations:PlanObservation[]=[];
     const flagChart = spec.family === 'flags';
     const annotations: PlanAnnotation[] = [];
-    let spacing=24;for(let i=1;i<sorted.length;i++)spacing=Math.min(spacing,Math.abs(x(sorted[i]!)!-x(sorted[i-1]!)!));const slotWidth=Math.max(1,Math.min(18,spacing*.7)),width=grouped||computed.some(row=>row.calculation?.columns?.length)?slotWidth/Math.max(1,computed.length)*.85:slotWidth;
+    let spacing=Infinity,previousX:number|undefined;
+    for(const coordinate of sorted){const pixel=x(coordinate);if(pixel===null)continue;if(previousX!==undefined&&(!discontinuous||pixel!==previousX))spacing=Math.min(spacing,Math.abs(pixel-previousX));previousX=pixel;}
+    const count=Math.max(1,computed.length);
+    const available=Math.min(spacing,plot.width)*.9;
+    const requested=Math.min(spec.candleWidth??Infinity,spec.maxCandleWidth??Infinity);
+    const slotWidth=spec.candleWidth===undefined ? Math.max(1,Math.min(18,Math.min(24,spacing)*.7))
+      : Math.min(available,requested*count/.85);
+    const width=Math.min(spec.maxCandleWidth??Infinity,
+      grouped||computed.some(row=>row.calculation?.columns?.length)?slotWidth/count*.85:slotWidth);
+    const weighted=spec.candleWidthBy==='volume';
+    let largestVolume=0;
+    if(weighted)for(const source of spec.series)for(const point of source.data){
+      if(point.close!==null&&point.volume!=null&&point.volume>largestVolume)largestVolume=point.volume;
+    }
     for(const [rank,row] of computed.entries()){
       const color=legend.find(s=>s.id===row.source.id)!.color,commands:PlanCommand[]=[],bars:PlanBar[]=[],circles:PlanCircle[]=[],parts:NonNullable<PlanSeries['parts']>[number][]=[];
       const originals=new Map(row.source.data.map(p=>[p.id,p]));
@@ -156,7 +237,7 @@ export function planFinancialChart(input:PlanFinancialSpec,configuration:PlanOpt
       }
       for(const [i,p] of row.points.entries()){
         const value=row.calculation?row.calculation.components[row.calculation.primary]![i]:p.close;if(value===null||value===undefined)continue;
-        const center=x(ordinal?i:p.x),px=center===null?null:center+(grouped?(rank-(computed.length-1)/2)*slotWidth/Math.max(1,computed.length):0),py=y(value);if(px===null||py===null)continue;
+        const center=x(ordinal?i:p.x),px=center===null?null:center+(grouped?(rank-(computed.length-1)/2)*slotWidth/count:0),py=y(value);if(px===null||py===null)continue;
         const inPlot = px >= plot.x && px <= plot.x + plot.width && py >= plot.y && py <= plot.y + plot.height;
         if (flagChart && !inPlot) continue;
         if(!row.calculation){const high=y(p.high!),low=y(p.low!),opening=y(p.open!);if(high===null||low===null||opening===null)continue;
@@ -168,13 +249,41 @@ export function planFinancialChart(input:PlanFinancialSpec,configuration:PlanOpt
             annotations.push({x: px + 10, y: py - 26, text: p.title ?? '•', role: 'label'});
           }
           else if(spec.family==='pointandfigure'){const radius=Math.max(2,width*.3);for(const level of p.symbols??[p.close!]){const yy=y(level);if(yy===null)continue;if(p.close!>=p.open!)commands.push({type:'M',x:px-radius,y:yy-radius},{type:'L',x:px+radius,y:yy+radius},{type:'M',x:px+radius,y:yy-radius},{type:'L',x:px-radius,y:yy+radius});else commands.push({type:'M',x:px+radius,y:yy},{type:'A',radius,largeArc:1,sweep:1,x:px-radius,y:yy},{type:'A',radius,largeArc:1,sweep:1,x:px+radius,y:yy});}}
-          else {commands.push({type:'M',x:px,y:high},{type:'L',x:px,y:low});bars.push({pointId:p.id,x:px-width/2,y:Math.min(opening,py),width,height:Math.max(1,Math.abs(opening-py)),direction:p.close!>=p.open!?'rising':'falling',...(spec.family==='hollowcandlestick'&&p.close!>=p.open!?{hollow:true}:{})});}
+          else {
+            const body=weighted&&p.volume!=null
+              ? Math.max(Math.min(1,width),largestVolume>0?width*(p.volume/largestVolume):0) : width;
+            commands.push({type:'M',x:px,y:high},{type:'L',x:px,y:low});
+            bars.push({pointId:p.id,x:px-body/2,y:Math.min(opening,py),width:body,height:Math.max(1,Math.abs(opening-py)),direction:p.close!>=p.open!?'rising':'falling',...(spec.family==='hollowcandlestick'&&p.close!>=p.open!?{hollow:true}:{})});
+          }
         }
         if(inPlot){const raw=p.original??originals.get(p.id)??p,components=row.calculation?Object.fromEntries(Object.entries(row.calculation.components).map(([key,values])=>{const shifted=shiftedValues.get(key);return [key,(shifted?shifted.get(p.x):values[i])??null];})):undefined,financial:PlanFinancialValue={open:raw.open,high:raw.high,low:raw.low,close:raw.close,...(raw.volume!==undefined?{volume:raw.volume}:{}),...(components?{components}:{}),...(ordinal?{originalId:raw.id}:{})};observations.push({id:{seriesId:row.source.id,pointId:p.id},seriesName:row.source.name,label:p.title??(spec.axes.x.type==='time'?new Date(p.x).toISOString():String(p.x)),value,x:px,y:py,color,xValue:p.x,group:{key:JSON.stringify(['financial',p.x]),label:String(p.x),coordinate:px},financial});}
       }
       series.push({id:row.source.id,name:row.source.name,color,...(commands.length?{commands}:{}),...(bars.length?{bars}:{}),...(circles.length?{circles}:{}),...(parts.length?{parts}:{} )});void rank;
     }
+    if(overlays.length){
+      for(const item of overlays){
+        const entry=legend.find(candidate=>candidate.id===item.id)!;
+        if(!entry.visible)continue;
+        const rank=computed.findIndex(candidate=>candidate.source.id===item.sourceSeriesId);
+        const offset=grouped?(rank-(computed.length-1)/2)*slotWidth/count:0;
+        series.push(overlaySeries(item,computed[rank]!.source,entry.color,spec.axes.x.type==='time',(point,value)=>{
+          const cx=x(point.x),cy=y(value);
+          return cx===null||cy===null?undefined:{x:cx+offset,y:cy};
+        },({x,y})=>x>=plot.x&&x<=plot.x+plot.width&&y>=plot.y&&y<=plot.y+plot.height,observations));
+      }
+    }
     const frame:PlanFrame={...base,family:spec.family,legend,series,observations,financial:{layout:ordinal?'ordinal':rawFamilies.has(spec.family)?'price':'indicator'},...(flagChart?{annotations}:{})};
-    return freezePlan({status:observations.length?'ok':'empty',frame});
+    if(!discontinuous)return freezePlan({status:observations.length?'ok':'empty',frame});
+    const labels=selectNumericTicks(numericX,{nice:false,targetCount:spec.axes.x.ticks?.targetCount??6});
+    if(labels.status==='invalid')return labels;
+    const dates=[...new Set(labels.value.ticks.map(value=>Math.round(value)))].flatMap(elapsed=>{
+      const value=discontinuous.fromElapsed(elapsed,elapsed===numericX[1]?'earlier':'later');
+      return value===null||elapsed<numericX[0]||elapsed>numericX[1]?[]:[{x:xScale.value.map(elapsed)!,value,label:new Date(value).toISOString(),type:'time' as const}];
+    });
+    const window=rawFinancialWindow(discontinuous,numericX),viewport={...base.viewport,financialTimeBreaks:discontinuous.breaks,
+      displayed:{...base.viewport.displayed,x:window},value:{...base.viewport.value,...(base.viewport.value.x!==undefined?{x:window}:{})}};
+    const displayed=withPlanReferences({...frame,labels:dates,viewport},options.references,{plot,domains:{x:window,y:yd},
+      mapX:value=>typeof value==='number'?x(value):null,mapY:y,bandSourceAxes:helper.axes},options.referenceBands);
+    return freezePlan({status:observations.length?'ok':'empty',frame:displayed});
   }catch(error){return invalidPlan(error instanceof Error?error.message:'BAD_FINANCIAL_SPEC');}
 }

@@ -80,8 +80,8 @@ export function planComparison(spec:PlanLollipopSpec|PlanDumbbellSpec|PlanColumn
           let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
           const include=(x1:number,y1:number,x2:number,y2:number)=>{minX=Math.min(minX,x1);maxX=Math.max(maxX,x2);minY=Math.min(minY,y1);maxY=Math.max(maxY,y2);};
           if(x>=left&&x<=right&&Math.max(a,b)>=top&&Math.min(a,b)<=bottom){const first=Math.max(top,Math.min(bottom,a)),last=Math.max(top,Math.min(bottom,b));if(first!==last){glyph.commands.push({type:'M',x,y:first},{type:'L',x,y:last});stem={x,startY:first,endY:last};include(x-1,Math.min(first,last),x+1,Math.max(first,last));}}
-          const endpoint=(y:number)=>{if(x<left||x>right||y<top||y>bottom)return;if(++primitiveCount>10000)fail('series.data','RESOURCE_LIMIT');glyph.circles.push({pointId:source.id,cx:x,cy:y,radius});include(x-radius,y-radius,x+radius,y+radius);};
-          if(dumbbell){endpoint(a);if(b!==a)endpoint(b);}else endpoint(b);
+          const endpoint=(y:number,kind?:PlanCircle['endpoint'])=>{if(x<left||x>right||y<top||y>bottom)return;if(++primitiveCount>10000)fail('series.data','RESOURCE_LIMIT');glyph.circles.push({pointId:source.id,cx:x,cy:y,radius,...(kind?{endpoint:kind}:{})});include(x-radius,y-radius,x+radius,y+radius);};
+          if(dumbbell){endpoint(a,'low');if(b!==a)endpoint(b,'high');}else endpoint(b);
           minX=Math.max(left,minX);maxX=Math.min(right,maxX);minY=Math.max(top,minY);maxY=Math.min(bottom,maxY);
           if(maxX>minX&&maxY>minY)hit={type:'polygon',vertices:[{x:minX,y:minY},{x:maxX,y:minY},{x:maxX,y:maxY},{x:minX,y:maxY}]};
         }

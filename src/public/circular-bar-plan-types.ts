@@ -6,7 +6,7 @@ export interface PlanWindRoseSpec {
   readonly title:string;
   readonly description?:string;
   readonly axes:PlanRadarSpec['axes'];
-  readonly series:readonly PlanRadarSeries[];
+  readonly series:readonly Omit<PlanRadarSeries,'mark'>[];
   readonly stacking?:'sum'|'percent';
   readonly gapRatio?:number;
 }

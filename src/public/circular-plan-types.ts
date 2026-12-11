@@ -6,6 +6,8 @@ export interface PlanCircularOptions{
   readonly gaugeStyle?:'solid'|'needle';
   /** Needle gauge only; requested scale density, bounded to2–12. */
   readonly tickCount?:number;
+  /** Gauge compositions only. Presentation overrides keyed by source reading ID. */
+  readonly gaugeReadings?:readonly import('./gauge-composition-types.js').PlanGaugeReadingStyle[];
 }
 export interface PlanCircularGeometry{
   readonly startAngle:number;readonly endAngle:number;

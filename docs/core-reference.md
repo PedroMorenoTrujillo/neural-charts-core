@@ -8,6 +8,14 @@ Version 0.1.0 replaces the public `kind` discriminator with `type`. This is a br
 
 The local candidate increases the unstacked line, spline and area series limit to 64. The total point budget still applies. The financial entrypoint adds `groupFinancialOhlc(points, unit)` for UTC buckets with original point IDs. VWAP supports `window: 'blocks'` alongside rolling and cumulative calculation. DPO supports trailing alignment, Trendline can fit by session, Klinger can measure force from the first change and use a simple signal, and ATR/NATR can initialize from prior ranges. These options preserve the existing defaults.
 
+Use `groupFinancialOhlcForWindow(points, {window: [min, max], width, minPixelsPerGroup: 8})` from `@neural-charts/core/financial` to group the visible OHLC rows for the width of the data area. The window uses inclusive UTC epoch milliseconds. Inputs follow the explicit grouping contract of up to 100,000 rows, unique IDs, strictly ascending timestamps and either four valid OHLC measurements or four nulls. The target is `max(1, floor(width / minPixelsPerGroup))`. The two pixel values accept finite numbers from 1 to 10,000.
+
+When the rows fit, `unit` is null and each bucket preserves its original timestamp, ID and optional display text. Otherwise Core tries minute, hour, day, ISO week and calendar month in that order. Each bucket has its UTC start, first open, highest high, lowest low, last close and summed measured volume, plus the original source IDs. A bucket that starts before the window includes only rows inside the window. An all-gap bucket remains a gap. The coarsest representable unit is returned with `fitsTarget: false` when the target is exceeded. `visibleDomain` records the first and last matched source timestamps and is null for an empty window.
+
+Use `createFinancialTimeScale([min, max], breaks)` from `@neural-charts/core/financial` to remove known market closures from the time distance. The domain and each break are ordered pairs of integer UTC epoch milliseconds. The domain span must be a safe integer and at least one millisecond must remain visible. Breaks are sorted, clipped to the domain and merged when they overlap or touch. The result exposes those normalized `breaks` and the retained `duration` in milliseconds.
+
+Call `toElapsed(timestamp)` to turn a retained timestamp into an elapsed coordinate between zero and `duration`. It returns null outside the domain or strictly inside a break. Both endpoints of a break project to the same coordinate. `fromElapsed(elapsed)` gives the original UTC timestamp and chooses the later endpoint at that coordinate. Pass `'earlier'` to select the earlier endpoint, for example when resolving the end of a selection. Use integer elapsed milliseconds for the inverse. The market calendar that supplies holidays, timezone changes and recurring sessions is responsible for emitting UTC break intervals.
+
 ## Install
 
 ```sh
@@ -128,7 +136,29 @@ Relationship hit polygons remain bounded lookup approximations with at most 34 v
 
 ### Grouped stacks and independent mixed axes
 
-Column series can form adjacent sum/percent stacks with `options.stackGroups`, a strict partition of all original series. Mixed charts can declare `axes.secondaryY` and assign series to `yAxis:'secondary'`, preserving original values and one shared category frame. `frame.stackGroups` and `frame.mixedAxes` carry renderer ownership; these are not overlay shortcuts. See [complete contracts, typed examples, limits and incompatible options](https://github.com/PedroMorenoTrujillo/neural-charts-core/blob/main/docs/composition-contract.md).
+Column series can form adjacent sum/percent stacks with `options.stackGroups`, a strict partition of all original series. Mixed charts can declare `axes.secondaryY` and named `axes.additionalY` scales. Series choose a scale through `yAxis` and retain their original values in one shared category frame. `frame.mixedAxes` describes the primary and secondary scales. `frame.additionalYAxes` gives the named domains, ticks and series membership. See the [complete composition contracts and typed examples](https://github.com/PedroMorenoTrujillo/neural-charts-core/blob/main/docs/composition-contract.md).
+
+### Treemap area and color
+
+`PlanTreemapSpec.root` accepts `PlanTreemapNode<number | null>`. The leaf `value` supplies the area weight and optional `colorValue` supplies a second numeric measurement. A continuous `PlanTreemapSpec.colorAxis` maps that measurement to a fill using two to eight ordered stops from 0 to 1. A null or omitted measurement uses `missingColor`. Branches keep their group paint and report totals derived from area weights. With an explicit domain, `midpoint` can pin stop 0.5 to a data value between the domain endpoints. For example, a neutral stop is at 20% of domain `[-2, 8]` when the midpoint is zero. Apply the same domain when entering a subtree to keep color comparable. The frame reports the area weight in `observation.value`, depth and color in `observation.treemap`, and the normalized legend stops in `frame.colorAxis`.
+
+El `value` de cada hoja de `PlanTreemapNode` determina el área. `colorValue` aporta otra medición para el relleno con `PlanTreemapSpec.colorAxis`. La escala continua admite entre dos y ocho paradas ordenadas desde 0 hasta 1. Usa `missingColor` cuando la medición se omite o es nula. Las ramas mantienen el color de su grupo y sus totales corresponden al área. Con dominio explícito, `midpoint` asocia el valor indicado a la parada 0.5. Por ejemplo, con dominio `[-2, 8]` y centro en cero, el color neutro queda al 20% de la leyenda. Repite el dominio al explorar una rama para conservar la comparación del color.
+
+### Numeric mixed plots / Trazados mixtos numéricos
+
+`PlanMixedNumericSpec` combines numeric `scatter` points and one or more simple `polygon` regions. Both layers use the same linear X and Y scales, viewport and references. Polygon vertices follow boundary order and carry unique IDs. Polygons paint first and retain their legend entry in source order. The frame clips their fill and boundary to the plot. A region can remain visible when all its original vertices are outside the current window. Only the scatter points enter `observations` and the hit index. `frame.mixedNumeric.series` records each logical layer for renderers.
+
+`PlanMixedNumericSpec` combina observaciones `scatter` y regiones `polygon` sencillas. Las dos capas comparten las escalas lineales X e Y, la ventana visible y las referencias. Cada polígono recibe los vértices en orden, con IDs únicos. Las regiones se dibujan debajo de los puntos y mantienen su posición de origen en la leyenda. El marco recorta el contorno y el relleno. Una región puede quedar visible aunque todos sus vértices originales queden fuera de la ventana. El índice interactivo contiene solo las observaciones de dispersión.
+
+### Organization and Treegraph layouts / Disposición de organigramas y árboles
+
+`PlanHierarchyLayoutOptions.organizationChildren` sets the default Organization arrangement to `row` or `hanging`. The default is `row`. A `PlanOrganizationNode` can override it for its own children through `childrenLayout`. Hanging children share a lane and use a side connector. Each child subtree gets its own rank range. When a node has multiple incoming links, the first visible parent in source node order determines its placement. The frame keeps the other source links and the original graph depth of the observations. `orientation: 'horizontal'` rotates the layout and its connectors.
+
+`PlanHierarchyLayoutOptions.treeNodes` sets the default Treegraph shape to `circle` or `box`. The default is `circle`. A `PlanTreegraphNode` can supply its own `shape`. Nodes keep their IDs when the configuration changes. Each link meets the corresponding shape boundary and each observation reports a matching hit region. The label of a box is centered within its node when there is room.
+
+`PlanHierarchyLayoutOptions.organizationChildren` establece la disposición predeterminada de los hijos del organigrama. `row` es el valor inicial y `hanging` los apila en un carril con un conector lateral. Cada padre puede elegir su propia disposición con `childrenLayout`. Si hay varios padres, el primero visible según el orden de los nodos de origen determina la posición. Se conservan el resto de conexiones y la profundidad real del árbol. La orientación horizontal gira la disposición y sus conectores.
+
+`PlanHierarchyLayoutOptions.treeNodes` establece la forma predeterminada del árbol. `circle` es el valor inicial. Usa `box` para dibujar cajas y `shape` en un nodo para elegir una forma individual. Los nodos mantienen sus IDs, los enlaces terminan en la forma correspondiente y el área interactiva coincide con su contorno.
 
 ### `transformPlanViewport(state, intent): PlanViewportResult`
 
@@ -258,7 +288,7 @@ The current contract produces 63 frame families.
 | Error bar | `PlanErrorbarSpec` | Low/high uncertainty intervals. |
 | Histogram | `PlanHistogramSpec` | Bins derived from source measurements, with distribution summary. |
 | Bell curve | `PlanBellcurveSpec` | Normal-density derivation from source measurements. |
-| Scatter | `PlanScatterSpec` | Numeric XY observations. |
+| Scatter | `PlanScatterSpec`, `PlanScatterJitter` | Numeric XY observations. Optional `jitter` offsets visible markers in pixels using their original IDs. |
 | Bubble | `PlanBubbleSpec` | Numeric XY and a size dimension. |
 | Polygon | `PlanPolygonSpec` | Ordered filled polygon geometry. |
 | Vector | `PlanVectorSpec` | Anchored directional values. |
@@ -267,7 +297,7 @@ The current contract produces 63 frame families.
 | Donut | `PlanDonutSpec` | Scalar parts around an inner radius. |
 | Variable pie | `PlanVariablePieSpec` | Angular value and variable radius. |
 | Item | `PlanItemSpec` | Discrete item representation. |
-| Gauge | `PlanGaugeSpec` | Scalar value in an explicit domain. |
+| Gauge | `PlanGaugeSpec`, `PlanGaugeCompositionSpec`, `PlanGaugeReading` | A scalar or a group of readings with independent domains. |
 | Mixed | `PlanMixedSpec` | Shared-frame composition. Not every family combination is supported. |
 | Pareto | `PlanParetoSpec` | Ranked columns and cumulative percentage line. |
 | Waterfall | `PlanWaterfallSpec` | Changes and explicit intermediate/final totals. |
@@ -291,7 +321,7 @@ The current contract produces 63 frame families.
 | Radial bar | `PlanRadialBarSpec` | Concentric progress bands with a common angle scale and exact annular hits. |
 | Parallel coordinates | `PlanParallelSpec` | Independent linear dimensions, in Cartesian or polar coordinates; per-axis domains and units. |
 | Fan | `PlanFanSpec` | Caller-supplied nested uncertainty intervals and central estimates in one range frame. |
-| Regression | `PlanRegressionSpec` | Original XY samples with explicitly derived ordinary least-squares models in one scatter frame. |
+| Regression | `PlanRegressionSpec`, `PlanRegressionDegree`, `PlanPolynomialRegression` | Original XY samples with derived ordinary least-squares models of degree 1, 2 or 3. |
 | Flame | `PlanFlameSpec` | Original single-thread call intervals, derived stack depth and exclusive duration. |
 | Violin | `PlanViolinSpec` | Raw sample groups, compact-kernel density and explicitly derived statistical summaries. |
 | Dendrogram | `PlanDendrogramSpec` | Ordered clustering tree with aligned leaves and source merge heights, or explicitly derived topology levels. |
@@ -1000,6 +1030,28 @@ Ordinary least squares uses only known XY pairs. Its shifted, scaled and compens
 
 Source points and the derived straight line share one scatter frame, numeric axes and domains. Fits use only the measured X extent; there is no extrapolation. Cropping clips the line in original coordinates before pixel mapping, including windows containing no original endpoint. Derived endpoint observations are explicitly identified as `regression.type:'fit'`, with their actual estimated X/Y values and a bounded line hit strip. Original samples use `type:'sample'`. Model statistics are stored once in `frame.regression.models`, linked by `modelId`, rather than repeated in every observation. Original and fit visibility are independent; visibility does not change the model's training samples. Stacking is unsupported.
 
+Set `regressionDegree` to `2` or `3` for a polynomial fit. The default `1` preserves linear model fields `slope` and `intercept`. For a polynomial, narrow the model to `status === 'polynomial-ready'` and use the `polynomial` properties. Its `coefficients` describe ascending powers of `t = (x - xOrigin) / xScale`. Evaluate `y = yOrigin + yScale * P(t)` in that basis. The scales are positive. Coefficients stay in this scaled basis so consumers can evaluate fits near large coordinates. The result also reports `rSquared`, the measured X interval and source counts. An unavailable fit reports `insufficient-data`, `constant-x` or `singular` and retains the original observations. Degree 2 requires at least three distinct X values. Degree 3 requires at least four. A repeated X with enough distinct values remains a weighted observation in the fit. The curve includes its extrema in the automatic range and is clipped to the visible window. The public planner samples the displayed curve for painting and interaction.
+
+To compare fits, provide `regressionDegrees: [1, 2, 3]` on
+`PlanRegressionSpec`. `PlanRegressionDegrees` is a nonempty ordered list
+of distinct degrees from 1 to 3. Use one of `regressionDegrees` and
+`regressionDegree` per spec. The comparison list puts each fitted
+curve in its own legend entry with ID `ols:<degree>:<sourceSeriesId>`
+and draws the measured markers above the curves. The frame reports the
+requested `regression.degrees`, and `fitDegree` identifies each model
+and derived observation. Every candidate uses the same source
+measurements, including when a legend entry is hidden. The standalone
+degree option retains the fit ID `ols:<sourceSeriesId>`.
+
+Para comparar ajustes lineales, cuadráticos y cúbicos en los mismos ejes,
+usa `regressionDegrees: [1, 2, 3]`. El orden de la lista determina el orden
+de las curvas; cada grado aparece una vez. La API admite una lista de
+comparación o un grado individual. Cada curva tiene su propio elemento de
+leyenda e identificador `ols:<grado>:<idDeSerie>`. El plan publica todos
+los grados en `regression.degrees` y distingue cada modelo y observación
+derivada con `fitDegree`. Ocultar una curva conserva el modelo y los datos
+usados para calcularlo.
+
 ```ts
 import {planChart} from '@neural-charts/core/plan';
 import type {PlanRegressionSpec} from '@neural-charts/core/plan';
@@ -1032,6 +1084,117 @@ const half = planChart(shares, {width:390,height:260,circular:{startAngle:-90,en
 const needle = planChart(measurement, {width:390,height:300,circular:{gaugeStyle:'needle',tickCount:7}});
 ```
 
+### Composite gauge readings and scales
+
+`PlanGaugeCompositionSpec` contains one to six readings. Each `PlanGaugeReading` has a unique ID, label, numeric or null value and ascending domain. Units and targets are optional. `PlanCircularOptions.gaugeReadings` accepts `PlanGaugeReadingStyle` entries keyed by the same IDs. Solid gauges use `thickness` between `0.1` and `1` as the fraction of a radial slot, with `0.76` by default, and `ends` to draw square or round caps. Needle gauges use `radiusRatio` between `0.2` and `1` relative to the dial radius and `tickCount` from 2 to 12, or zero to hide a reading's scale. Track and target colors can be overridden. `frame.gaugeComposition` reports every original reading's value, state, angle, scale ticks and whether the target is outside the domain. Hidden readings keep their identities and physical slots. `gauge:` is reserved for decorative marks.
+
+### Lecturas y escalas de medidores compuestos
+
+`PlanGaugeCompositionSpec` contiene entre una y seis lecturas, con ID, etiqueta, valor y dominio ascendente propios. Los objetivos y las unidades son opcionales. En `PlanCircularOptions.gaugeReadings`, cada `PlanGaugeReadingStyle` se aplica por ID. Los medidores sólidos permiten cambiar el grosor relativo de cada pista y elegir extremos rectos o redondeados. Los medidores de aguja permiten elegir longitud y densidad de marcas por lectura. `frame.gaugeComposition` conserva el valor y estado originales, incluidos los valores nulos o fuera de dominio, y publica ángulos, marcas y estado del objetivo. Ocultar una lectura conserva su posición y la de las demás. El prefijo `gauge:` se reserva para elementos decorativos.
+
+### Fixed column slots and horizontal intervals
+
+`PlanOptions.columnPlacement` accepts a `PlanColumnPlacement` for unstacked columns, including bars and scalar mixed columns with independent value axes. `grouping: 'overlay'` starts series at the common category center. `grouping: 'grouped'` preserves the usual slots. A `PlanColumnPlacementSeries` sets logical pixel `width` and category-relative `offset` by ID. Placement stays within the category band. The last painted series wins a hit where marks overlap. Stacks retain their separate layout contract. On `PlanRangeSpec` of family `columnrange`, `orientation: 'horizontal'` rotates the projected ranges and reference lines while preserving the original X/Y domain identities and `lowValue`/`highValue`.
+
+### Posiciones de columna e intervalos horizontales
+
+`PlanOptions.columnPlacement` define el agrupado `grouped` o solapado `overlay`. Cada `PlanColumnPlacementSeries` identifica la serie y establece el ancho en píxeles y el desplazamiento relativo dentro de su categoría. La opción admite columnas sin apilar, barras y columnas mixtas con distintos ejes de valores. En `PlanRangeSpec` de familia `columnrange`, la orientación horizontal conserva la identidad de los ejes, los datos de origen y los límites `lowValue` y `highValue` al transformar la geometría.
+
+### Financial session boundaries
+
+`PlanFinancialXAxis` supports a `time` axis with up to 512 explicit `breaks` in integer UTC epoch milliseconds. Inputs can be unsorted or overlap. `createFinancialTimeScale` removes their intervals after merging and clipping them to the domain. The financial planner uses this scale for x geometry and reference lines while retaining original timestamps in observations and viewport values. Closure endpoints share an elapsed coordinate. A viewport edge within a closure snaps to the later boundary for its start and the earlier boundary for its end. `transformPlanViewport` operates in the remaining time and returns UTC windows. The typed frame lists removed intervals in `viewport.financialTimeBreaks`. The application provides holiday and recurring-session calendars.
+
+### Cierres en el eje financiero
+
+`PlanFinancialXAxis` acepta `breaks` en un eje `time` para quitar hasta 512 intervalos explícitos de milisegundos UTC. Se unen los solapamientos y se ajustan al dominio. El cálculo usa el tiempo activo para la geometría, los ticks y el zoom. Las observaciones conservan sus coordenadas UTC originales y `transformPlanViewport` devuelve ventanas UTC. Los extremos de cada cierre comparten coordenada. Las reglas de horario recurrente y los festivos se pasan como intervalos de la aplicación.
+
 ### Coordinated supplied ranges and lines
 
 The mixed planning contract also accepts original line measurements with supplied straight or smooth interval series. A single category frame, original-value scale and viewport coordinate all layers; interval endpoints stay explicit in tooltip data. See [complete typed examples and incompatibilities](https://github.com/PedroMorenoTrujillo/neural-charts-core/blob/main/docs/mixed-ranges-contract.md).
+## Stellar
+
+
+`PlanStellarSpec` combines radial `bubbles` series with an optional `ring`.
+Each bubble keeps its original angle (degrees clockwise from the top),
+distance, size and optional color measure. `radialDomain` determines the
+distance scale and stays stable when a legend item is hidden. A ring divides
+its own positive values and has exact sector hits. Use `PlanStellarLayout` to
+set the ring radius, center captions, bubble radii and radial tick count.
+
+`PlanStellarSpec` combina series radiales `bubbles` con un `ring` opcional.
+Cada burbuja conserva su ángulo original en grados en sentido horario desde
+arriba, distancia, tamaño y, cuando existe, valor de color. `radialDomain`
+determina la escala de distancias y se mantiene al ocultar elementos de la
+leyenda. El anillo divide sus valores positivos y tiene regiones de interacción
+por sector. `PlanStellarLayout` configura el anillo, los textos centrales, los
+radios de las burbujas y los intervalos.
+
+## Inverted Cartesian projection / Proyección cartesiana invertida
+
+`PlanOptions.transposeCartesian` rotates line, spline, area and area-spline
+geometry into a horizontal value axis. The result marks
+`frame.cartesianOrientation: 'horizontal'`. Tick positions, reference
+geometry and viewport pixels are in the projected frame. Viewport bounds and
+original values keep their logical source axes.
+
+`PlanOptions.transposeCartesian` proyecta líneas, líneas suaves, áreas y
+áreas suaves con el eje de valores horizontal. El resultado indica
+`frame.cartesianOrientation: 'horizontal'`. Las marcas, las referencias y
+los píxeles de la ventana pertenecen a la proyección. Los dominios de la
+ventana y los valores originales conservan sus ejes de origen.
+
+## Network layout / Disposición de redes
+
+In `PlanNetworkgraphSpec`, set a node's `PlanNetworkPosition` to hold
+it in place while the other nodes are laid out. Both coordinates are
+normalized to 0–1, starting at the plot's top-left. Fixed positions must
+be distinct. Omit `position` to return a node to automatic placement.
+`networkIterations` sets the upper limit for the simulation, with a
+default of 160 and an integer range of 0–160. At 0, the planner uses a
+deterministic initial layout and still draws the links.
+
+En `PlanNetworkgraphSpec`, añade `PlanNetworkPosition` a un nodo para
+fijarlo mientras se colocan los demás. Ambas coordenadas van de 0 a 1 y
+se miden desde la esquina superior izquierda del área de dibujo. Las
+posiciones fijas deben ser distintas. Omite `position` para devolver
+el nodo a la disposición automática. `networkIterations` limita la
+simulación a un entero entre 0 y 160. El valor predeterminado es 160.
+Con 0, se conserva la distribución inicial reproducible y se dibujan
+los enlaces.
+
+Assign an integer `layer` between 0 and 31 to every network node to
+place stages in stable columns. The position within a stage follows
+node order. Hidden groups retain their original slots. Omit manual
+`position` values for a layered network.
+
+Asigna un entero `layer` de 0 a 31 a cada nodo para distribuir las
+etapas en columnas estables. El orden de los nodos determina su
+posición dentro de cada etapa. Los grupos ocultos conservan su espacio.
+Omite las posiciones manuales en una red por capas.
+
+## Polar range and bubble layers / Intervalos y burbujas polares
+
+In `PlanRadarSpec.series`, `PlanRadarRangeSeries` pairs `low` and
+`high` for one direction. Use two nulls for missing bounds. Equal
+bounds draw a thin arc. If the upper bound exceeds the radial domain,
+the sector is clipped and the observation retains both original bounds.
+`PlanRadarBubbleSeries` uses `y` for the center's radial value and
+`size` to scale the area of its circle. Null and zero sizes draw no
+circle. `polarBubbleRadii` sets the minimum and maximum visible
+radius in pixels. Both limits are between 1 and 24.
+
+En `PlanRadarSpec.series`, `PlanRadarRangeSeries` reúne `low` y `high`
+para una dirección. Usa dos valores nulos si falta el intervalo. Un
+intervalo con límites iguales se representa con un arco. Cuando el
+límite superior supera el dominio radial, se recorta el sector y se
+conservan ambos valores en la observación. `PlanRadarBubbleSeries`
+usa `y` para el valor radial del centro y `size` para escalar el área
+de la burbuja. Si el tamaño es nulo o cero, se omite el círculo.
+`polarBubbleRadii` fija los radios mínimo y máximo en píxeles. Ambos
+límites admiten valores entre 1 y 24.
+
+## Financial calendar / Calendario financiero
+
+`compileFinancialCalendar(range, options)` is available from `@neural-charts/core/financial`. Use an IANA time zone, ISO weekdays (Monday is 1) and integer local minutes for opening and closing. A close earlier than the open belongs to the next local day. A holiday's local date suppresses sessions starting on that date. A repeated hour keeps the earliest opening and the latest closing. A boundary in a skipped hour moves forward by the daylight-saving gap. The function returns merged UTC sessions and their complementary breaks, clipped to the requested range. An entirely closed range has no sessions and returns a single break; show the closed state before attempting to build a trading scale. Compilation accepts windows of up to 732 days and up to 512 resulting breaks.
+
+`compileFinancialCalendar(range, options)` está disponible en `@neural-charts/core/financial`. Usa una zona horaria IANA, días ISO (lunes es 1) y minutos locales enteros de apertura y cierre. Si el cierre es anterior a la apertura, corresponde al día local siguiente. Un festivo omite las sesiones que comienzan en su fecha local. Ante una hora repetida, se conserva la primera apertura y el último cierre. Si un límite cae en una hora omitida, se desplaza por el salto horario. La función devuelve las sesiones UTC unificadas y sus cierres complementarios, recortados al intervalo pedido. Si está cerrado todo el rango, devuelve un cierre y ninguna sesión. Muestra ese estado antes de construir la escala de negociación. Admite ventanas de hasta 732 días y hasta 512 cierres resultantes.

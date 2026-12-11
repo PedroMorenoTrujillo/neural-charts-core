@@ -16,9 +16,29 @@ import {preparePlanViewport,planLineViewportScales,planViewportState} from './vi
 import {referenceCategories,withPlanReferences} from './references.js';
 import {freezePlan} from './input.js';
 import type {PlanBar,PlanCommand,PlanFrame,PlanObservation,PlanOptions,PlanRangeSpec,PlanReference,PlanResult,PlanSeries} from '../public/plan-types.js';
+import type {Plot} from '../internal/layout/frame.js';
 
 type Vertex=Readonly<{x:number;y:number}>;
 type Pair=Readonly<{top:Vertex;bottom:Vertex}>;
+type RangeLabel=PlanFrame['labels'][number] & Readonly<{id?:string}>;
+
+/** Rotate interval geometry while retaining source axis identities and domains. */
+function horizontalColumns(frame:PlanFrame,plot:Plot):PlanFrame{
+  const right=plot.y+plot.height, toX=(y:number)=>plot.y+(right-y);
+  const point=({x,y}:Vertex):Vertex=>({x:toX(y),y:x});
+  const rect=({x,y,width,height}:Plot):Plot=>({x:toX(y+height),y:x,width:height,height:width});
+  const line=({x1,y1,x2,y2}:Readonly<{x1:number;y1:number;x2:number;y2:number}>)=>({x1:toX(y1),y1:x1,x2:toX(y2),y2:x2});
+  const commands=(values:readonly PlanCommand[])=>values.map(command=>command.type==='M'||command.type==='L'?{type:command.type,...point(command)}:command);
+  const series=frame.series.map(series=>({...series,...(series.bars?{bars:series.bars.map(bar=>({...bar,...rect(bar)}))}:{}),
+    ...(series.commands?{commands:commands(series.commands)}:{})}));
+  const observations=frame.observations.map(o=>({...o,...point(o),...(o.hit?.type==='polygon'?{hit:{type:'polygon' as const,vertices:o.hit.vertices.map(point)}}:{})}));
+  const labels=frame.grid.map(({y,...tick})=>({...tick,x:toX(y)}));
+  const yLabels=(frame.labels as readonly RangeLabel[]).map(({x,id,...tick},i)=>({...tick,id:id??String(tick.value??i),y:x}));
+  const viewport=frame.viewport?{...frame.viewport,plot:rect(plot)}:undefined;
+  const references=frame.references?.map(r=>r.status==='visible'?{...r,line:line(r.line)}:r);
+  return {...frame,columnRangeOrientation:'horizontal',series,observations,labels,yLabels,grid:[],
+    ...(viewport?{viewport}:{}),...(references?{references}:{})};
+}
 /** Internal owner handoff only; never exported from the public plan entry. */
 export interface RangeGlyphContext {
   readonly plot:Readonly<{x:number;y:number;width:number;height:number}>;
@@ -68,15 +88,16 @@ function smoothPairs(points:readonly Pair[],parameters:readonly number[]|undefin
  * lowValue/highValue retain the original endpoints for tooltip/accessibility. */
 export function planRanges(spec:PlanRangeSpec,options:PlanOptions,references?:readonly PlanReference[],transform?:RangeGlyphTransform,renderSeriesIds?:ReadonlySet<string>):PlanResult{
   try{
-    const input=record(spec,['family','title','description','axes','series','groupGap','barGap','maxBarWidth'],['family','title','axes','series'],'spec');
+    const input=record(spec,['family','title','description','axes','series','groupGap','barGap','maxBarWidth','orientation'],['family','title','axes','series'],'spec');
     const family=choice(input.family,['arearange','areasplinerange','columnrange'],'family'),columns=family==='columnrange';
     const {title,description}=readPlanTitle(input);
-    if(!columns&&['groupGap','barGap','maxBarWidth'].some(key=>Object.hasOwn(input,key)))fail('spec','COLUMN_RANGE_LAYOUT_ONLY');
+    if(!columns&&['groupGap','barGap','maxBarWidth','orientation'].some(key=>Object.hasOwn(input,key)))fail('spec','COLUMN_RANGE_LAYOUT_ONLY');
+    const horizontal=Object.hasOwn(input,'orientation')&&choice(input.orientation,['vertical','horizontal'],'orientation')==='horizontal';
     const groupGap=Object.hasOwn(input,'groupGap')?number(input.groupGap,'groupGap',0,.95):.2;
     const barGap=Object.hasOwn(input,'barGap')?number(input.barGap,'barGap',0,1):.2;
     const maxBarWidth=Object.hasOwn(input,'maxBarWidth')?number(input.maxBarWidth,'maxBarWidth',.25,1024):Infinity;
     const opts=record(options,['width','height','hiddenSeriesIds','stacking','viewport','references','referenceBands'],['width','height'],'options');
-    const {width,height}=readPlotSize(opts),plot={x:16,y:14,width:width-32,height:height-28};
+    const {width,height}=readPlotSize(opts),plot=horizontal?{x:14,y:16,width:height-28,height:width-32}:{x:16,y:14,width:width-32,height:height-28};
     if(Object.hasOwn(opts,'stacking'))fail('options.stacking','UNSUPPORTED_STACKING');
     const hidden=Object.hasOwn(opts,'hiddenSeriesIds')?array(opts.hiddenSeriesIds,16,'options.hiddenSeriesIds').map((id,i)=>text(id,'options.hiddenSeriesIds['+i+']',128)):[];
     if(new Set(hidden).size!==hidden.length)fail('options.hiddenSeriesIds','BAD_VISIBILITY');
@@ -127,7 +148,10 @@ export function planRanges(spec:PlanRangeSpec,options:PlanOptions,references?:re
     }
     const legend=source.map(s=>({id:s.id,name:s.name,color:s.color,visible:!hidden.includes(s.id)}));
     const base={schema:'nc-plan/1' as const,family,title,description,unit:validated.axes.y.title??'',width,height,legend};
-    const finish=(frame:PlanFrame,context?:Parameters<typeof withPlanReferences>[2]):PlanResult=>freezePlan({status:frame.observations.length?'ok':'empty',frame:withPlanReferences(frame,references,context,options.referenceBands)});
+    const finish=(frame:PlanFrame,context?:Parameters<typeof withPlanReferences>[2]):PlanResult=>{
+      const withReferences=withPlanReferences(frame,references,context,options.referenceBands);
+      return freezePlan({status:frame.observations.length?'ok':'empty',frame:horizontal?horizontalColumns(withReferences,plot):withReferences});
+    };
     if(!domains.value.y)return finish({...base,series:[],observations:[],grid:[],labels:[]});
     let yt=selectNumericTicks(domains.value.y,{nice:validated.axes.y.nice??!validated.axes.y.domain,targetCount:validated.axes.y.ticks?.targetCount??5});if(yt.status==='invalid')return yt;
     let xt=xa.type==='category'||!initialX?null:(xa.type==='time'?selectTimeTicks:selectNumericTicks)(initialX,{nice:xa.nice??false,targetCount:xa.ticks?.targetCount??6});if(xt?.status==='invalid')return xt;
@@ -179,7 +203,7 @@ export function planRanges(spec:PlanRangeSpec,options:PlanOptions,references?:re
       }
       flush();series.push({id:s.id,name:s.name,color:s.color,...(columns?{bars,...(commands.length?{commands}:{})}:{commands,areaCommands})});
     }
-    const values=xa.type==='category'?xa.values.map(c=>c.id):xt?.value.ticks??[],labels=values.flatMap(v=>{const x=p.mapX(v);return x===null||x<plot.x||x>plot.x+plot.width?[]:[{x,label:formatAxis(v,xa.type,interval,normalized.labels),...(typeof v==='number'?{value:v,type:xa.type==='time'?'time' as const:'number' as const}:{})}];});
+    const values=xa.type==='category'?xa.values.map(c=>c.id):xt?.value.ticks??[],labels=values.flatMap(v=>{const x=p.mapX(v);return x===null||x<plot.x||x>plot.x+plot.width?[]:[{x,label:formatAxis(v,xa.type,interval,normalized.labels),...(typeof v==='number'?{value:v,type:xa.type==='time'?'time' as const:'number' as const}:horizontal?{id:v}:{})}];});
     const frame:PlanFrame={...base,series,observations,labels,grid:yt.value.ticks.map(v=>({y:p.mapY(v)!,label:String(v),value:v,type:'number' as const})),...(view?{viewport:planViewportState(view,{x:xt?.value.domain??initialX,y:yt.value.domain},validated.axes,plot)!}:{})};
     return finish(transform?transform(frame,{plot,yDomain:yt.value.domain,mapX:p.mapX,mapY:p.mapY,slots}):frame,{plot,domains:{x:xt?.value.domain??initialX,y:yt.value.domain},mapX:p.mapX,mapY:p.mapY,bandSourceAxes:validated.axes,...(xa.type==='category'?{categories:referenceCategories(xa.values,plot,p.mapX)}:{})});
   }catch(error){return planningFailure(error);}

@@ -1,5 +1,14 @@
-export {groupFinancialOhlc} from './plan/financial-grouping.js';
-export type {FinancialGroupingUnit, FinancialOhlcBucket} from './plan/financial-grouping.js';
+export {createFinancialOhlcGrouping, groupFinancialOhlc, groupFinancialOhlcForWindow} from './plan/financial-grouping.js';
+export {groupFinancialScalarForWindow} from './plan/financial-grouping.js';
+export type {PlanFinancialOverlay} from './public/financial-plan-types.js';
+export type {FinancialScalarGroupingRule,FinancialScalarGroupingOptions,FinancialScalarBucket,FinancialScalarWindowResult} from './plan/financial-grouping.js';
+export type {FinancialGroupingUnit, FinancialOhlcBucket, FinancialOhlcGrouping, FinancialOhlcWindowOptions, FinancialOhlcWindowResult} from './plan/financial-grouping.js';
+export {transformFinancialWindow} from './plan/financial-window.js';
+export {createFinancialTimeScale} from './plan/financial-time-scale.js';
+export {compileFinancialCalendar} from './plan/financial-calendar.js';
+export type {FinancialCalendarOptions,FinancialCalendarSession,FinancialCalendarWindow} from './plan/financial-calendar.js';
+export type {FinancialTimeScale, FinancialTimeRange, FinancialTimeBoundaryBias} from './plan/financial-time-scale.js';
+export type {FinancialWindowPoint, FinancialWindowResult, FinancialWindowTransform} from './plan/financial-window.js';
 export {planFinancialChart} from './plan/financial.js';
 export {financialFamilies,financialParameterKeys} from './public/financial-plan-types.js';
-export type {PlanFinancialSpec,PlanFinancialFamily,PlanFinancialPoint,PlanFinancialSeries,PlanFinancialParameters,PlanFinancialValue} from './public/financial-plan-types.js';
+export type {PlanFinancialSpec,PlanFinancialXAxis,PlanFinancialFamily,PlanFinancialPoint,PlanFinancialSeries,PlanFinancialParameters,PlanFinancialValue} from './public/financial-plan-types.js';
