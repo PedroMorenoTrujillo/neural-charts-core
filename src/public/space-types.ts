@@ -58,7 +58,16 @@ export interface PlanSpaceLabel extends PlanSpacePoint {
   readonly axis: 'x' | 'y' | 'z';
 }
 
+export interface PlanSpaceAxis {
+  readonly axis: 'x' | 'y' | 'z';
+  readonly start: PlanSpacePoint;
+  readonly end: PlanSpacePoint;
+  readonly normal: PlanSpacePoint;
+}
+
 export interface PlanSpaceFrame {
+  /** Projected axis edges with outward unit normals for labels and titles. */
+  readonly axes?: readonly PlanSpaceAxis[];
   readonly mode: NonNullable<PlanSpaceOptions['mode']>;
   readonly faces: readonly PlanSpaceFace[];
   readonly marks: readonly PlanSpaceMark[];

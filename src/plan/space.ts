@@ -2,7 +2,8 @@ import type {PlanFrame, PlanObservation, PlanSpec} from '../public/plan-types.js
 import type {PlanSpaceFace, PlanSpaceMark, PlanSpaceOptions, PlanSpacePoint, PlanSpaceVector} from '../public/space-types.js';
 import {signedSpaceArea, spaceProjector} from './space-camera.js';
 import {matrix, surface} from './space-grid.js';
-import {areas, columns, dispersion, identity, sectors, stages, vertex, wire, type SpaceModel} from './space-mesh.js';
+import {areas, columns, dispersion, identity, sectors, stages, vertex, type SpaceModel} from './space-mesh.js';
+import {spatialAxes} from './space-axes.js';
 import {freezePlan} from './input.js';
 
 const columnFamilies = new Set(['column', 'bar', 'columnrange', 'columnpyramid', 'histogram', 'waterfall']);
@@ -14,33 +15,6 @@ export function supportsSpatialMode(family: PlanFrame['family'], mode: NonNullab
   if (mode === 'matrix') return family === 'heatmap';
   return mode === 'volume' && (columnFamilies.has(family) || areaFamilies.has(family) || sectorFamilies.has(family) ||
     family === 'funnel' || family === 'pyramid' || family === 'scatter' || family === 'bubble');
-}
-
-function frameGuides(frame: PlanFrame, depth: number, model: SpaceModel, depthDomain: readonly [number, number] | undefined, options: PlanSpaceOptions) {
-  const {width: w, height: h} = frame;
-  const floor = [vertex(0, h, 0), vertex(w, h, 0), vertex(w, h, depth), vertex(0, h, depth)];
-  const rear = [vertex(0, 0, depth), vertex(w, 0, depth), floor[2]!, floor[3]!];
-  if (options.frame !== false) {
-    model.faces.unshift(wire([...floor, floor[0]!]), wire([...rear, rear[0]!]), wire([vertex(0, 0, 0), vertex(0, 0, depth)]), wire([vertex(0, 0, 0), floor[0]!]));
-    if (!depthDomain) for (const tick of frame.grid) {
-      model.faces.unshift(wire([vertex(0, tick.y, 0), vertex(0, tick.y, depth), vertex(w, tick.y, depth)]));
-    }
-  }
-  if (model.labels.length === 0) {
-    for (const tick of frame.labels) model.labels.push({axis: 'x', label: tick.label, point: vertex(tick.x, h, 0)});
-    for (const tick of frame.yLabels ?? frame.grid) model.labels.push({axis: 'y', label: tick.label, point: vertex(0, tick.y, 0)});
-  }
-  if (depthDomain && options.zAxis?.visible !== false) {
-    const [min, max] = depthDomain, one = min === max;
-    for (const t of one ? [.5] : [0, .25, .5, .75, 1]) {
-      const proportion = options.zAxis?.reversed ? 1 - t : t;
-      const value = min * (1 - proportion) + max * proportion;
-      const position = options.mode === 'matrix' || options.mode === 'surface' || options.mode === 'wireframe'
-        ? vertex(0, (1 - t) * h * .77 + .10 * h, 0)
-        : vertex(w, h, t * depth);
-      model.labels.push({axis: 'z', label: String(Number(value.toPrecision(6))), point: position});
-    }
-  }
 }
 
 function envelope(frame: PlanFrame, model: SpaceModel, depth: number) {
@@ -81,11 +55,12 @@ export function projectSpatialChart(frame: PlanFrame, spec: PlanSpec, options: P
   } else {
     columns(frame, options, depth, model);
   }
-  if (!circular && !stage) frameGuides(frame, depth, model, domain, options);
+
 
   const camera = options.camera ?? {};
   const project = spaceProjector(envelope(frame, model, depth), frame.width, frame.height,
     circular ? {tilt: 52, rotation: 0, ...camera} : stage ? {tilt: 18, rotation: -12, ...camera} : camera);
+  const axes = circular || stage ? [] : spatialAxes(frame, depth, model, domain, options, project);
   const faces: PlanSpaceFace[] = [];
   const visible = new Map<string, {points: readonly PlanSpacePoint[]; depth: number; area: number}>();
   for (const geometry of model.faces) {
@@ -125,7 +100,7 @@ export function projectSpatialChart(frame: PlanFrame, spec: PlanSpec, options: P
         face ? {hit: {type: 'polygon', vertices: face.points} as const} : {})});
   }
   const {viewport: _viewport, continuousPlot: _continuousPlot, ...original} = frame;
-  return freezePlan({...original, observations, space: {mode, faces, marks, labels: model.labels.map(item => ({
+  return freezePlan({...original, observations, space: {mode, faces, marks, axes, labels: model.labels.map(item => ({
     ...project(item.point), axis: item.axis, label: item.label,
   }))}});
 }
