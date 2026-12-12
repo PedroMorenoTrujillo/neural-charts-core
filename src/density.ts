@@ -29,7 +29,8 @@ export interface LineEnvelope<T extends LineEnvelopePoint> {
   originals(): IterableIterator<T>;
 }
 
-const blockSize = 256;
+// Small blocks also accelerate zoom windows with only dozens of observations per bucket.
+const blockSize = 32;
 
 /**
  * Index ordered originals for repeated viewport sampling. Keeps original IDs,
@@ -39,18 +40,18 @@ const blockSize = 256;
 export function createLineEnvelope<T extends LineEnvelopePoint>(input: readonly T[]): LineEnvelope<T> {
   const source = input.slice();
   const size = source.length;
-  const xs = new Float64Array(size);
+  let previousX = -Infinity;
   const lows = new Int32Array(Math.ceil(size / blockSize)).fill(-1);
   const highs = new Int32Array(lows.length).fill(-1);
   const gaps = new Uint8Array(lows.length);
   for (let i = 0; i < size; i++) {
     const point = source[i];
     if (!point || typeof point.id !== 'string' || !Number.isFinite(point.x) ||
-        (i > 0 && point.x < xs[i - 1]!) ||
+        point.x < previousX ||
         (point.y !== null && !Number.isFinite(point.y))) {
       throw new RangeError('Invalid or unordered line observation at index ' + i);
     }
-    xs[i] = point.x;
+    previousX = point.x;
     const block = Math.floor(i / blockSize);
     if (point.y === null) {
       gaps[block] = 1;
@@ -60,11 +61,11 @@ export function createLineEnvelope<T extends LineEnvelopePoint>(input: readonly 
     }
   }
 
-  function boundary(x: number, inclusive: boolean) {
-    let low = 0, high = size;
+  function boundary(x: number, inclusive: boolean, low = 0, high = size) {
     while (low < high) {
       const mid = low + Math.floor((high - low) / 2);
-      if (inclusive ? xs[mid]! <= x : xs[mid]! < x) low = mid + 1;
+      const value = source[mid]!.x;
+      if (inclusive ? value <= x : value < x) low = mid + 1;
       else high = mid;
     }
     return low;
@@ -80,7 +81,7 @@ export function createLineEnvelope<T extends LineEnvelopePoint>(input: readonly 
         throw new RangeError('Invalid line envelope window or budget');
       }
       const first = boundary(min, false);
-      const end = boundary(max, true);
+      const end = boundary(max, true, first);
       if (!size || first === size || end === 0) return {status: 'ok', points: [], reduced: false};
       const from = Math.max(0, first - 1);
       const to = Math.min(end + 1, size);
@@ -102,7 +103,7 @@ export function createLineEnvelope<T extends LineEnvelopePoint>(input: readonly 
       let start = first;
       let inGap = from < first && source[from]!.y === null;
       for (let b = 1; b <= buckets && start < end; b++) {
-        const stop = b === buckets ? end : Math.min(end, boundary(min + span * (b / buckets), false));
+        const stop = b === buckets ? end : boundary(min + span * (b / buckets), false, start, end);
         if (start >= stop) continue;
         let run = -1, low = -1, high = -1;
         function extrema(lo: number, hi: number) {
