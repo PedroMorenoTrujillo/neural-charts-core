@@ -12,16 +12,19 @@ export type ScatterBounds = Readonly<{ x: number; y: number; width: number; heig
 export type ScatterProjection<T> = Readonly<{ plot: ScatterBounds; series: readonly ProjectedSeries<T>[]; targets: readonly ScatterTarget<T>[]; byKey: ReadonlyMap<string, ScatterTarget<T>>; spatial: SpatialIndex<ScatterTarget<T>>; clipped: number }>;
 type Mapper = Readonly<{ plot: ScatterBounds; tooSmall: boolean; x: Readonly<{ domain: Domain | null }>; y: Readonly<{ domain: Domain | null }>; mapX(value: number): number | null; mapY(value: number): number | null }>;
 const contains = (plot: ScatterBounds, x: number, y: number): boolean => x >= plot.x && x <= plot.x + plot.width && y >= plot.y && y <= plot.y + plot.height;
-export function projectScatter<T>(data: NormalizedScatter<T>, state: ChartState, axes: Mapper): ChartResult<ScatterProjection<T>> {
+/** Share clipping and validation without allocating interaction indices for a drawing-only plan. */
+export function projectScatterSeries<T, U>(data: NormalizedScatter<T>, state: ChartState, axes: Mapper,
+  project: (series: NormalizedSeries<T>, point: PairedPoint<T>, index: number, rank: number, x: number, y: number, radius: number) => U,
+): ChartResult<{series: {series: NormalizedSeries<T>; targets: U[]}[]; clipped: number}> {
   const plot = axes.plot;
   if (![plot.x, plot.y, plot.width, plot.height, plot.x + plot.width, plot.y + plot.height].every(Number.isFinite) || plot.width < 0 || plot.height < 0) return invalid('INVALID_NUMBER', 'BAD_BOUNDS', 'scatter.plot');
   const right = plot.x + plot.width, bottom = plot.y + plot.height, epsilonX = Math.max(Number.MIN_VALUE, Number.EPSILON * 4 * Math.max(Math.abs(plot.x), Math.abs(right))), epsilonY = Math.max(Number.MIN_VALUE, Number.EPSILON * 4 * Math.max(Math.abs(plot.y), Math.abs(bottom)));
-  const hidden = new Set(state.hiddenSeriesIds), series: ProjectedSeries<T>[] = [], targets: ScatterTarget<T>[] = [], byKey = new Map<string, ScatterTarget<T>>(); let clipped = 0;
+  const hidden = new Set(state.hiddenSeriesIds), series: {series: NormalizedSeries<T>; targets: U[]}[] = []; let clipped = 0;
   if (!axes.tooSmall && plot.width > 0 && plot.height > 0 && axes.x.domain && axes.y.domain) for (const source of data.series) {
     if (hidden.has(source.spec.id)) continue;
     const radius = (source.spec.marker?.size ?? 6) / 2;
     if (!Number.isFinite(radius) || radius <= 0 || radius > 12) return invalid('INVALID_CONFIG', 'BAD_MARKER_SIZE', 'series[' + source.index + '].marker.size');
-    const points: ScatterTarget<T>[] = [];
+    const points: U[] = [];
     for (const pair of source.paired) {
       const point = pair.point;
       // Clip in raw domain before mapping, so an extreme offscreen value
@@ -31,8 +34,23 @@ export function projectScatter<T>(data: NormalizedScatter<T>, state: ChartState,
       if (mappedX === null || mappedY === null || !Number.isFinite(mappedX) || !Number.isFinite(mappedY)) return invalid('INVALID_DOMAIN', 'UNREPRESENTABLE_GEOMETRY', 'scatter.projected');
       if (mappedX < plot.x - epsilonX || mappedX > right + epsilonX || mappedY < plot.y - epsilonY || mappedY > bottom + epsilonY) return invalid('INTERNAL_INVARIANT', 'OUT_OF_PLOT_MAPPING', 'scatter.projected');
       const x = Math.max(plot.x, Math.min(right, mappedX)), y = Math.max(plot.y, Math.min(bottom, mappedY));
-      const target = Object.freeze({ key: targetKey(source.spec.id, point.id), point, series: source, index: pair.index, rank: points.length, x, y, radius });
-      points.push(target); targets.push(target); byKey.set(target.key, target);
+      points.push(project(source, point, pair.index, points.length, x, y, radius));
+    }
+    if (points.length) series.push({series: source, targets: points});
+  }
+  return ok({series, clipped});
+}
+
+export function projectScatter<T>(data: NormalizedScatter<T>, state: ChartState, axes: Mapper): ChartResult<ScatterProjection<T>> {
+  const projection = projectScatterSeries(data, state, axes, (series, point, index, rank, x, y, radius) =>
+    Object.freeze({key: targetKey(series.spec.id, point.id), point, series, index, rank, x, y, radius}));
+  if (projection.status === 'invalid') return projection;
+  const {clipped} = projection.value, plot = axes.plot;
+  const series: ProjectedSeries<T>[] = [], targets: ScatterTarget<T>[] = [], byKey = new Map<string, ScatterTarget<T>>();
+  for (const {series: source, targets: points} of projection.value.series) {
+    for (const target of points) {
+      targets.push(target);
+      byKey.set(target.key, target);
     }
     const index = buildSpatialIndex(points); if (index.status === 'invalid') return index;
     if (points.length) series.push(Object.freeze({ series: source, targets: Object.freeze(points), index: index.value }));

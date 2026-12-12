@@ -47,3 +47,46 @@ test('aggregates one million scatter observations and finds exact original point
   assert.equal(index.nearest(full, 2.5, 1), points[1002]);
   assert.throws(() => index.sample(region, 1000, 1000), RangeError);
 });
+
+test('counts and nearest match exhaustive queries across cell and viewport boundaries', () => {
+  const points = Array.from({length: 4097}, (_, i) => ({
+    id: String(i), x: ((i * 197) % 257) / 256, y: ((i * 691) % 383) / 382,
+  }));
+  const index = createDenseScatterIndex(points);
+  for (const [left, right, bottom, top] of [
+    [0, 1, 0, 1], [.25, .75, .125, .875], [.5, .5, 0, 1], [0, 1, 0, 0],
+    [0, 0, 0, 0], [-4, -1, 0, 1], [.50001, .50002, .7, .8], [-1, 2, -2, 1],
+  ] as const) {
+    const bounds = {left, right, bottom, top};
+    const visible = points.filter(p => p.x >= left && p.x <= right && p.y >= bottom && p.y <= top);
+    const dx = right - left || 1, dy = top - bottom || 1;
+    for (const n of [1, 12, 128, 257]) {
+      const expected = new Uint32Array(n * n);
+      for (const point of visible) {
+        const col = Math.min(n - 1, Math.floor((point.x - left) / dx * n));
+        const row = Math.min(n - 1, Math.floor((point.y - bottom) / dy * n));
+        expected[row * n + col]!++;
+      }
+      assert.deepEqual(index.sample(bounds, n, n), expected);
+    }
+    for (let i = 0; i <= 16; i++) {
+      const x = left + (right - left) * i / 16, y = bottom + (top - bottom) * (16 - i) / 16;
+      const d = (p: typeof points[number]) => ((p.x - x) / dx) ** 2 + ((p.y - y) / dy) ** 2;
+      const nearest = visible.reduce<typeof points[number] | undefined>((a, b) => !a || d(b) < d(a) ? b : a, undefined);
+      assert.equal(index.nearest(bounds, x, y), nearest);
+    }
+  }
+});
+
+test('preserves repeated timestamps, tied extrema, gap transitions and input array ownership', () => {
+  const source = Array.from({length: 256}, (_, i) => ({
+    id: String(i), x: Math.floor(i / 2), y: i >= 63 && i <= 97 ? null : i % 4,
+  }));
+  const index = createLineEnvelope(source);
+  const original = source.slice();
+  source.reverse();
+  assert.deepEqual([...index.originals()], original);
+  const result = index.select({min: 0, max: 127, buckets: 1});
+  assert.deepEqual(result, {status: 'ok', reduced: true, points: [0, 3, 62, 63, 98, 99, 100, 255].map(i => original[i])});
+  assert.deepEqual(index.select({min: 15, max: 15}), {status: 'ok', reduced: false, points: original.slice(29, 33)});
+});

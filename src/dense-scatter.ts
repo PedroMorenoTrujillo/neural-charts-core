@@ -53,10 +53,19 @@ export function createDenseScatterIndex<T extends DenseScatterPoint>(input: read
   if (source.length && (!Number.isFinite(width) || !Number.isFinite(height))) throw new RangeError('Scatter domain is too wide');
   const starts = new Uint32Array(cellCount + 1);
   const indices = new Uint32Array(source.length);
+  // Actual extrema per strip keep pruning exact even on cell boundaries,
+  // with zero-width domains, and at very large coordinate magnitudes.
+  const xMin = new Float64Array(cells).fill(Infinity), xMax = new Float64Array(cells).fill(-Infinity);
+  const yMin = new Float64Array(cells).fill(Infinity), yMax = new Float64Array(cells).fill(-Infinity);
   const bins = new Uint16Array(source.length);
   for (let i = 0; i < source.length; i++) {
     const {x, y} = source[i]!;
-    const bin = position(x, minX, width, cells) + cells * position(y, minY, height, cells);
+    const column = position(x, minX, width, cells), row = position(y, minY, height, cells);
+    xMin[column] = Math.min(xMin[column]!, x);
+    xMax[column] = Math.max(xMax[column]!, x);
+    yMin[row] = Math.min(yMin[row]!, y);
+    yMax[row] = Math.max(yMax[row]!, y);
+    const bin = column + cells * row;
     bins[i] = bin;
     starts[bin + 1]!++;
   }
@@ -67,18 +76,19 @@ export function createDenseScatterIndex<T extends DenseScatterPoint>(input: read
     indices[next[bin]!++] = i;
   }
 
-  function visit({left, right, bottom, top}: DenseScatterBounds, take: (index: number) => void) {
+  function range({left, right, bottom, top}: DenseScatterBounds) {
     if (!source.length || right < minX || left > maxX || top < minY || bottom > maxY) return;
-    const firstX = position(left, minX, width, cells), lastX = position(right, minX, width, cells);
-    const firstY = position(bottom, minY, height, cells), lastY = position(top, minY, height, cells);
-    for (let row = firstY; row <= lastY; row++) {
-      const offset = row * cells;
-      for (let i = starts[offset + firstX]!; i < starts[offset + lastX + 1]!; i++) {
-        const index = indices[i]!;
-        const {x, y} = source[index]!;
-        if (x >= left && x <= right && y >= bottom && y <= top) take(index);
-      }
-    }
+    return {
+      firstX: position(left, minX, width, cells), lastX: position(right, minX, width, cells),
+      firstY: position(bottom, minY, height, cells), lastY: position(top, minY, height, cells),
+    };
+  }
+  // An entire strip can be counted directly only if every observation in it
+  // is inside the window and both extremes fall in the same output bucket.
+  function bucket(low: number, high: number, from: number, to: number, count: number) {
+    if (low > high || low < from || high > to) return -1;
+    const first = position(low, from, to - from, count);
+    return first === position(high, from, to - from, count) ? first : -1;
   }
   return {
     originals: () => source.values(),
@@ -88,13 +98,31 @@ export function createDenseScatterIndex<T extends DenseScatterPoint>(input: read
         throw new RangeError('Density sampling needs 1 to 512 rows and columns');
       }
       const counts = new Uint32Array(columns * rows);
-      const xSpan = bounds.right - bounds.left, ySpan = bounds.top - bounds.bottom;
-      visit(bounds, index => {
-        const point = source[index]!;
-        const column = position(point.x, bounds.left, xSpan, columns);
-        const row = position(point.y, bounds.bottom, ySpan, rows);
-        counts[row * columns + column]!++;
-      });
+      const area = range(bounds);
+      if (!area) return counts;
+      const {firstX, lastX, firstY, lastY} = area;
+      const {left, right, bottom, top} = bounds;
+      const mapped = new Int16Array(cells);
+      for (let x = firstX; x <= lastX; x++) mapped[x] = bucket(xMin[x]!, xMax[x]!, left, right, columns);
+      for (let y = firstY; y <= lastY; y++) {
+        const row = bucket(yMin[y]!, yMax[y]!, bottom, top, rows);
+        for (let x = firstX; x <= lastX; x++) {
+          const key = y * cells + x, column = mapped[x]!;
+          const end = starts[key + 1]!, start = starts[key]!;
+          if (start === end) continue;
+          if (column >= 0 && row >= 0) {
+            counts[row * columns + column]! += end - start;
+            continue;
+          }
+          for (let i = start; i < end; i++) {
+            const point = source[indices[i]!]!;
+            if (point.x < left || point.x > right || point.y < bottom || point.y > top) continue;
+            const c = column >= 0 ? column : position(point.x, left, right - left, columns);
+            const r = row >= 0 ? row : position(point.y, bottom, top - bottom, rows);
+            counts[r * columns + c]!++;
+          }
+        }
+      }
       return counts;
     },
     nearest(bounds, x, y) {
@@ -104,14 +132,33 @@ export function createDenseScatterIndex<T extends DenseScatterPoint>(input: read
       }
       const xSpan = bounds.right - bounds.left || 1, ySpan = bounds.top - bounds.bottom || 1;
       let best = -1, distance = Infinity;
-      visit(bounds, index => {
-        const point = source[index]!;
-        const dx = (point.x - x) / xSpan, dy = (point.y - y) / ySpan, d = dx * dx + dy * dy;
-        if (d < distance || (d === distance && index < best)) {
-          best = index;
-          distance = d;
+      const area = range(bounds);
+      if (!area) return;
+      const {firstX, lastX, firstY, lastY} = area;
+      const seedX = position(x, minX, width, cells), seedY = position(y, minY, height, cells);
+      function scan(column: number, row: number) {
+        const key = row * cells + column;
+        for (let i = starts[key]!; i < starts[key + 1]!; i++) {
+          const index = indices[i]!, point = source[index]!;
+          if (point.x < bounds.left || point.x > bounds.right || point.y < bounds.bottom || point.y > bounds.top) continue;
+          const dx = (point.x - x) / xSpan, dy = (point.y - y) / ySpan, d = dx * dx + dy * dy;
+          if (d < distance || (d === distance && index < best)) {
+            best = index;
+            distance = d;
+          }
         }
-      });
+      }
+      // A local candidate bounds the search. Include ties for input-order stability.
+      scan(seedX, seedY);
+      for (let row = firstY; row <= lastY; row++) {
+        const dy = Math.max(0, yMin[row]! - y, y - yMax[row]!) / ySpan;
+        if (dy * dy > distance) continue;
+        for (let column = firstX; column <= lastX; column++) {
+          if (column === seedX && row === seedY) continue;
+          const dx = Math.max(0, xMin[column]! - x, x - xMax[column]!) / xSpan;
+          if (dx * dx + dy * dy <= distance) scan(column, row);
+        }
+      }
       return source[best];
     },
   };

@@ -6,7 +6,7 @@ import {validateGauge} from '../gauge/validate.js';
 import {projectGauge} from '../gauge/geometry.js';
 import {validateScatter} from '../scatter/validate.js';
 import {normalizeScatter,scatterDomains} from '../scatter/data.js';
-import {projectScatter} from '../scatter/geometry.js';
+import {projectScatterSeries} from '../scatter/geometry.js';
 import {createLinearScale} from '../internal/math/linear.js';
 import {selectNumericTicks} from '../internal/math/numeric-ticks.js';
 import {defaultPalette} from '../internal/chart/presentation.js';
@@ -65,7 +65,7 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanSingleGaugeSpe
   if (connectPoints !== undefined && typeof connectPoints !== 'boolean') return invalidPlan('BAD_SCATTER_PATH', 'spec.connectPoints');
   if (scatter && spec.jitter !== undefined && !validScatterJitter(spec.jitter)) return invalidPlan('BAD_SCATTER_JITTER', 'spec.jitter');
   if(!Array.isArray(source)||source.length>16||source.reduce((n,s)=>n+(Array.isArray(s?.data)?s.data.length:10001),0)>10000)return invalidPlan('INPUT_LIMIT','series');
-  const sizes=new Map<string,{z:number;label:string}>();let maximum=0;
+  let maximum=0;
   for(const s of source){
     if(Object.keys(s).some(k=>!['id','name','color','data'].includes(k)))return invalidPlan('UNKNOWN_OPTION','series');
     for(const point of s.data){
@@ -75,8 +75,7 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanSingleGaugeSpe
     if(spatialZ!==undefined&&spatialZ!==null&&!Number.isFinite(spatialZ))return invalidPlan('BAD_SPATIAL_COORDINATE',scatter?'series.data.z':'series.data.spatialZ');
     if('label' in point&&point.label!==undefined&&(typeof point.label!=='string'||point.label.length>200))return invalidPlan('BAD_BUBBLE_LABEL','series.data.label');
     if(Object.keys(point).some(k=>!(scatter?['id','x','y','z']:['id','x','y','z','label','spatialZ']).includes(k)))return invalidPlan('UNKNOWN_OPTION','series.data');
-    if(!hidden.includes(s.id)&&point.x!==null&&point.y!==null)maximum=Math.max(maximum,size);
-    sizes.set(JSON.stringify([s.id,point.id]),{z:size,label:'label' in point?point.label??point.id:point.id});
+    if(!scatter&&!hidden.includes(s.id)&&point.x!==null&&point.y!==null)maximum=Math.max(maximum,size);
   }}
   const checked=validateScatter({family:'scatter',title:spec.title,...(spec.description===undefined?{}:{description:spec.description}),...(references===undefined?{}:{references}),axes:spec.axes,series:source.map((s:PlanBubbleSeries|PlanScatterSpec['series'][number])=>({...s,data:s.data.map(p=>({id:p.id,x:p.x,y:p.y}))}))});
   if(checked.status==='invalid')return checked;
@@ -96,7 +95,8 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanSingleGaugeSpe
   const x=createLinearScale(xt.value.domain,xr,true),y=createLinearScale(yt.value.domain,yr,true);if(x.status==='invalid')return x;if(y.status==='invalid')return y;
   const plot={x:px,y:py,width:width-2*px,height:height-2*py};
   const jitter = scatter ? prepareScatterJitter(spec.jitter, plot) : undefined;
-  const projected=projectScatter(data.value,state,{plot,tooSmall:false,x:{domain:xt.value.domain},y:{domain:yt.value.domain},mapX:v=>x.value.map(v),mapY:v=>y.value.map(v)});if(projected.status==='invalid')return projected;
+  const projected=projectScatterSeries(data.value,state,{plot,tooSmall:false,x:{domain:xt.value.domain},y:{domain:yt.value.domain},mapX:v=>x.value.map(v),mapY:v=>y.value.map(v)},
+    (_,point,index,_rank,x,y,radius)=>({point,index,x,y,radius}));if(projected.status==='invalid')return projected;
   const series:PlanSeries[]=[],observations:PlanObservation[]=[];
   for(const s of projected.value.series){
     const seriesId = s.series.spec.id;
@@ -105,12 +105,19 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanSingleGaugeSpe
     let previous = -2;
     for (const target of s.targets) {
       const {point} = target;
-      const size=sizes.get(JSON.stringify([seriesId,point.id]))!,radius=scatter?target.radius:size.z>0?Math.min(44,width/4,height/4)*Math.max(6/44,Math.sqrt(size.z/maximum)):0;
+      // Projection retains both source indices, even after clipping, gaps or hidden series.
+      const original = source[s.series.index]!.data[target.index]!;
+      const size = scatter ? 0 : original.z!;
+      const label = 'label' in original ? original.label ?? point.id : point.id;
+      const radius = scatter ? target.radius : size > 0 ? Math.min(44,width/4,height/4)*Math.max(6/44,Math.sqrt(size/maximum)) : 0;
       const {x, y} = jitter?.(seriesId, point.id, target.x, target.y) ?? target;
-      circles.push({pointId:point.id,cx:x,cy:y,radius});
-      observations.push({id:{seriesId,pointId:point.id},label:size.label,seriesName:s.series.spec.name,value:point.y,x,y,color,xValue:point.x,...(scatter?{}:{sizeValue:size.z}),hit:{type:'circle',cx:x,cy:y,radius}});
+      circles.push(Object.freeze({pointId:point.id,cx:x,cy:y,radius}));
+      const id = Object.freeze({seriesId,pointId:point.id});
+      const hit = Object.freeze({type:'circle' as const,cx:x,cy:y,radius});
+      observations.push(Object.freeze({id,label,seriesName:s.series.spec.name,value:point.y,x,y,color,
+        xValue:point.x,...(scatter?{}:{sizeValue:size}),hit}));
       if (commands) {
-        const index = s.series.byId.get(point.id)!;
+        const index = target.index;
         commands.push({type: index === previous + 1 ? 'L' : 'M', x, y});
         previous = index;
       }
