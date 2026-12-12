@@ -211,7 +211,7 @@ export type PlanPieSpec = Pick<PieChartSpec,'family'|'title'|'description'|'data
 export type PlanDonutSpec = Pick<DonutChartSpec,'family'|'title'|'description'|'data'|'holeRatio'>;
 export type PlanSingleGaugeSpec = Pick<GaugeChartSpec,'family'|'title'|'description'|'value'|'domain'|'preset'|'unit'|'color'|'bands'|'target'> & Readonly<{readings?:never}>;
 export type PlanGaugeSpec = PlanSingleGaugeSpec | import('./gauge-composition-types.js').PlanGaugeCompositionSpec;
-export interface PlanBubblePoint {readonly id:string;readonly x:number|null;readonly y:number|null;readonly z:number;readonly label?:string;}
+export interface PlanBubblePoint {readonly id:string;readonly x:number|null;readonly y:number|null;readonly z:number;readonly spatialZ?:number|null;readonly label?:string;}
 export interface PlanBubbleSeries {readonly id:string;readonly name:string;readonly color?:string;readonly data:readonly PlanBubblePoint[];}
 export interface PlanBubbleSpec {
   readonly family:'bubble';readonly title:string;readonly description?:string;
@@ -323,6 +323,8 @@ export interface PlanSeries {
 }
 export interface PlanLegendItem {readonly id:string;readonly name:string;readonly color:string;readonly visible:boolean;}
 export interface PlanObservation {
+  /** Original depth value of a point in a spatial chart. */
+  readonly zValue?: number;
   readonly stellar?:import('./stellar-plan-types.js').PlanStellarValue;
   readonly errorbar?:import('./mixed-range-plan-types.js').PlanMixedErrorbarGlyph;
   readonly financial?:PlanFinancialValue;
@@ -367,6 +369,7 @@ export interface PlanObservation {
   readonly computedKind?:'subtotal'|'total';
 }
 export interface PlanFrame {
+  readonly space?: import('./space-types.js').PlanSpaceFrame;
   readonly cartesianOrientation?:'horizontal';
   readonly stellar?:import('./stellar-plan-types.js').PlanStellarFrame;
   readonly financial?:Readonly<{layout:'price'|'indicator'|'ordinal'|'volume-profile'}>;

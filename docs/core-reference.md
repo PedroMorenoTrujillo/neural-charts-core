@@ -78,6 +78,21 @@ if (result.status === 'invalid') {
 
 The Core uses `family` as its planning discriminator. A renderer can expose its own developer API, such as Native's `data.type` and grouped `options`, then translate it to this contract. Core planning inputs are not Native component inputs.
 
+## Spatial projection
+
+Import `supportsSpatialMode` and `projectSpatialChart` from `@neural-charts/core/plan`. Start with a valid frame from `planChart` and the same specification. Keep the original frame for subsequent camera changes.
+
+```ts
+import {projectSpatialChart, supportsSpatialMode, type PlanFrame, type PlanSpec, type PlanSpaceOptions} from '@neural-charts/core/plan';
+
+function project(frame: PlanFrame, spec: PlanSpec, options: PlanSpaceOptions) {
+  if (!supportsSpatialMode(spec.family, options.mode)) return frame;
+  return projectSpatialChart(frame, spec, options);
+}
+```
+
+The example keeps the flat frame for unsupported combinations. Calling the projector directly with an unsupported pair throws `SPATIAL_MODE_UNSUPPORTED_FOR_TYPE`. The default mode is `volume`. Use `surface` or `wireframe` for `contour` and `matrix` for `heatmap`. The returned frame carries the projected faces, point marks and axis labels in `space`. Camera input and drawing belong to the renderer.
+
 ## What belongs here
 
 | Core | Renderer and application |
@@ -699,7 +714,7 @@ Both temporal families accept X reference lines and X viewport navigation. Y/XY 
 - No Core-side universal point downsampling is promised. A host must set a display budget appropriate to its device and viewport, preserve important extremes/gaps, and expose original values when aggregating. Do not silently replace data with demo values.
 - Text labels are planning hints; final font metrics, truncation, collision handling and accessible full values belong to the renderer. Core does not measure Canvas or native fonts.
 - Tooltip pinning, animation, collision avoidance, shared-tooltip composition, haptics, scrolling and selection persistence are renderer/controller responsibilities.
-- Heatmap exposes sparse category matrices through `@neural-charts/core/plan`; see its limits below. Maps, Gantt and 3D are outside this package's current planning surface.
+- Heatmap exposes sparse category matrices through `@neural-charts/core/plan`; see its limits below. Geographic maps are handled separately.
 
 ## Performance and integration
 

@@ -109,9 +109,11 @@ for (const name of ['window', 'document', 'HTMLElement', 'SVGElement', 'navigato
 }
 const root = await import('@neural-charts/core');
 const seam = await import('@neural-charts/core/plan');
-assert.deepEqual(Object.keys(root).sort(), ['containsPlanHit', 'financialFamilies', 'financialParameterKeys', 'hitTestPlanRegion', 'planChart', 'planFinancialChart', 'preparePlanRegionHit', 'prepareWordCloudMeasurements', 'transformPlanViewport']);
+assert.deepEqual(Object.keys(root).sort(), ['containsPlanHit', 'financialFamilies', 'financialParameterKeys', 'hitTestPlanRegion', 'planChart', 'planFinancialChart', 'preparePlanRegionHit', 'prepareWordCloudMeasurements', 'projectSpatialChart', 'supportsSpatialMode', 'transformPlanViewport']);
 assert.equal(root.planChart, seam.planChart);
 assert.equal(root.prepareWordCloudMeasurements, seam.prepareWordCloudMeasurements);
+assert.equal(root.projectSpatialChart, seam.projectSpatialChart);
+assert.equal(root.supportsSpatialMode, seam.supportsSpatialMode);
 const input = {family: 'line', title: 'Source', axes: {x: {type: 'linear'}, y: {type: 'linear'}}, series: [{id: 's', name: 'Series', data: [{id: 'a', x: 0, y: 0}, {id: 'gap', x: 1, y: null}, {id: 'b', x: 2, y: 8}]}]};
 const first = root.planChart(input, {width: 390, height: 300, viewport: {axes: 'x'}});
 assert.equal(first.status, 'ok');
