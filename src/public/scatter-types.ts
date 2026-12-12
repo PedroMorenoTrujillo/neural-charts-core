@@ -2,7 +2,7 @@ import type { ChartDiagnostic, ChartResult, ChartState, ChartStateBinding, Chart
 import type { SeriesPointId, ChartSelectionBinding, ChartSelectionChange, ChartCrosshair, ChartMotion } from './interaction-types.js';
 import type { ChartViewportBinding, ChartViewportValue, ChartViewportChange, ChartNumericWindow } from './viewport-types.js';
 import type { ChartReferenceBand } from './reference-types.js';
-export type ScatterPoint<T = unknown> = Readonly<{ id: string; x: number | null; y: number | null; datum?: T }>;
+export type ScatterPoint<T = unknown> = Readonly<{ id: string; x: number | null; y: number | null; z?: number | null; datum?: T }>;
 export type ScatterMarkerShape = 'circle' | 'square' | 'diamond';
 export type ScatterSeries<T = unknown> = Readonly<{ id: string; name: string; data: readonly ScatterPoint<T>[]; color?: string; marker?: Readonly<{ shape?: ScatterMarkerShape; size?: number }> }>;
 export type NumericAxis = Readonly<{ type: 'linear'; domain?: readonly [number, number]; includeZero?: boolean; reversed?: boolean; nice?: boolean; title?: string; grid?: boolean; ticks?: Readonly<{ targetCount?: number }>; labels?: Readonly<{ maxWidth?: number }> }>;

@@ -69,11 +69,14 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanSingleGaugeSpe
   for(const s of source){
     if(Object.keys(s).some(k=>!['id','name','color','data'].includes(k)))return invalidPlan('UNKNOWN_OPTION','series');
     for(const point of s.data){
-    if(!scatter&&(!('z' in point)||!Number.isFinite(point.z)||point.z<0))return invalidPlan('BAD_BUBBLE_SIZE','series.data.z');
+    const size = scatter ? 0 : point.z ?? NaN;
+    if(!scatter&&(!Number.isFinite(size)||size<0))return invalidPlan('BAD_BUBBLE_SIZE','series.data.z');
+    const spatialZ = scatter ? point.z : 'spatialZ' in point ? point.spatialZ : undefined;
+    if(spatialZ!==undefined&&spatialZ!==null&&!Number.isFinite(spatialZ))return invalidPlan('BAD_SPATIAL_COORDINATE',scatter?'series.data.z':'series.data.spatialZ');
     if('label' in point&&point.label!==undefined&&(typeof point.label!=='string'||point.label.length>200))return invalidPlan('BAD_BUBBLE_LABEL','series.data.label');
-    if(Object.keys(point).some(k=>!(scatter?['id','x','y']:['id','x','y','z','label']).includes(k)))return invalidPlan('UNKNOWN_OPTION','series.data');
-    if(!hidden.includes(s.id)&&point.x!==null&&point.y!==null)maximum=Math.max(maximum,'z' in point?point.z:0);
-    sizes.set(JSON.stringify([s.id,point.id]),{z:'z' in point?point.z:0,label:'label' in point?point.label??point.id:point.id});
+    if(Object.keys(point).some(k=>!(scatter?['id','x','y','z']:['id','x','y','z','label','spatialZ']).includes(k)))return invalidPlan('UNKNOWN_OPTION','series.data');
+    if(!hidden.includes(s.id)&&point.x!==null&&point.y!==null)maximum=Math.max(maximum,size);
+    sizes.set(JSON.stringify([s.id,point.id]),{z:size,label:'label' in point?point.label??point.id:point.id});
   }}
   const checked=validateScatter({family:'scatter',title:spec.title,...(spec.description===undefined?{}:{description:spec.description}),...(references===undefined?{}:{references}),axes:spec.axes,series:source.map((s:PlanBubbleSeries|PlanScatterSpec['series'][number])=>({...s,data:s.data.map(p=>({id:p.id,x:p.x,y:p.y}))}))});
   if(checked.status==='invalid')return checked;

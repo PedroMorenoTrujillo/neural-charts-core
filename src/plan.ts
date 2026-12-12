@@ -70,3 +70,5 @@ export type {PlanMixedRangeSeries,PlanMixedRangeLineSeries,PlanMixedRangeSpec,Pl
 
 export type {PlanMixedScalarSeries,PlanMixedMultiAxisSeries,PlanCartesianMixedSpec} from './public/plan-types.js';
 export type {PlanMixedNumericSpec,PlanMixedNumericSeries,PlanMixedNumericLayout} from './public/plan-types.js';
+export {projectSpatialChart, supportsSpatialMode} from './plan/space.js';
+export type {PlanSpaceCamera, PlanSpaceOptions, PlanSpaceFrame} from './public/space-types.js';

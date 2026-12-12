@@ -40,9 +40,9 @@ export function validateScatter<T>(value: unknown): ChartResult<ScatterChartSpec
       if (ids.has(id)) fail(path + '.id', 'DUPLICATE_SERIES_ID'); ids.add(id);
       const points = array(series.data, 50000, path + '.data'), pointIds = new Set<string>(); total += points.length; if (total > 50000) fail('series', 'RESOURCE_LIMIT');
       const data = Object.freeze(points.map((raw, pi): ScatterPoint<T> => {
-        const at = path + '.data[' + pi + ']', point = record(raw, ['id', 'x', 'y', 'datum'], ['id', 'x', 'y'], at, ['datum']), id = text(point.id, at + '.id', 128);
+        const at = path + '.data[' + pi + ']', point = record(raw, ['id', 'x', 'y', 'z', 'datum'], ['id', 'x', 'y'], at, ['datum']), id = text(point.id, at + '.id', 128);
         if (pointIds.has(id)) fail(at + '.id', 'DUPLICATE_POINT_ID'); pointIds.add(id);
-        return Object.freeze({ id, x: point.x === null ? null : number(point.x, at + '.x'), y: point.y === null ? null : number(point.y, at + '.y'), ...(Object.hasOwn(point, 'datum') ? { datum: point.datum as T } : {}) });
+        return Object.freeze({ id, x: point.x === null ? null : number(point.x, at + '.x'), y: point.y === null ? null : number(point.y, at + '.y'), ...(Object.hasOwn(point, 'z') ? { z: point.z === null ? null : number(point.z, at + '.z') } : {}), ...(Object.hasOwn(point, 'datum') ? { datum: point.datum as T } : {}) });
       }));
       optional(series, 'color', color, path);
       optional(series, 'marker', (value, path) => { const marker = record(value, ['shape', 'size'], [], path); optional(marker, 'shape', (value, path) => choice(value, ['circle', 'square', 'diamond'], path), path); optional(marker, 'size', (value, path) => number(value, path, 2, 24), path); return Object.freeze(marker); }, path);
