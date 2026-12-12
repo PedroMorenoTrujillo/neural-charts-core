@@ -91,7 +91,7 @@ function project(frame: PlanFrame, spec: PlanSpec, options: PlanSpaceOptions) {
 }
 ```
 
-The example keeps the flat frame for unsupported combinations. Calling the projector directly with an unsupported pair throws `SPATIAL_MODE_UNSUPPORTED_FOR_TYPE`. The default mode is `volume`. Use `surface` or `wireframe` for `contour` and `matrix` for `heatmap`. The returned frame carries the projected faces, point marks and axis labels in `space`. Camera input and drawing belong to the renderer.
+The example keeps the flat frame for unsupported combinations. Calling the projector directly with an unsupported pair throws `SPATIAL_MODE_UNSUPPORTED_FOR_TYPE`. The default mode is `volume`. Use `surface` or `wireframe` for `contour` and `matrix` for `heatmap`. The returned frame carries the projected faces, point marks and axis labels in `space`. The optional `space.axes` array contains a projected edge and an outward unit normal for each readable axis. Use them to place titles outside the scene. The Z scale represents depth in XYZ data and height in surfaces and matrices. Camera input and drawing belong to the renderer.
 
 ## What belongs here
 

@@ -3,6 +3,11 @@ import type {PlanFrame, PlanObservation} from '../public/plan-types.js';
 import type {PlanSpaceOptions, PlanSpaceVector} from '../public/space-types.js';
 import {box, extent, identity, proportion, vertex, wire, type SpaceModel} from './space-mesh.js';
 
+/** Map a normalized height to the same vertical band for geometry and ticks. */
+export function gridHeight(height: number, matrix: boolean, ratio: number) {
+  return height * (matrix ? .10 + .77 * (1 - ratio) : .14 + .70 * (1 - ratio));
+}
+
 const surfacePalette = ['#2456B2', '#137991', '#198C6B', '#C58D28', '#BB4870'] as const;
 const limit = (n: number) => Math.min(1, Math.max(0, n));
 
@@ -33,7 +38,6 @@ export function surface(frame: PlanFrame, spec: PlanContourSpec, options: PlanSp
   const {grid} = spec, columns = grid.x.length;
   const domain = options.zAxis?.domain ?? extent(grid.values.filter((value): value is number => value !== null));
   const xDomain = spec.axes.x.domain ?? extent(grid.x), yDomain = spec.axes.y.domain ?? extent(grid.y);
-  const vertical = frame.height * .7, top = frame.height * .14;
   const samples = grid.values.map((value, i): Sample | undefined => {
     if (value === null || value < domain[0] || value > domain[1]) return;
     const x = grid.x[i % columns]!, y = grid.y[Math.floor(i / columns)]!;
@@ -41,7 +45,7 @@ export function surface(frame: PlanFrame, spec: PlanContourSpec, options: PlanSp
     if (xRatio < 0 || xRatio > 1 || yRatio < 0 || yRatio > 1) return;
     const heightRatio = proportion(value, domain);
     const position = vertex(frame.width * (spec.axes.x.reversed ? 1 - xRatio : xRatio),
-      top + vertical * (options.zAxis?.reversed ? heightRatio : 1 - heightRatio),
+      gridHeight(frame.height, false, options.zAxis?.reversed ? 1 - heightRatio : heightRatio),
       depth * (spec.axes.y.reversed ? 1 - yRatio : yRatio));
     const id = {seriesId: grid.id, pointId: grid.ids[i]!};
     const observation: PlanObservation = {
@@ -91,10 +95,10 @@ export function matrix(frame: PlanFrame, options: PlanSpaceOptions, depth: numbe
   const {heatmapLayout: layout, heatmapData: cells} = frame;
   if (!layout || !cells) return;
   const domain = options.zAxis?.domain ?? extent([0, ...cells.flatMap(cell => cell.value === null ? [] : [cell.value])]);
-  const dz = depth / Math.max(1, layout.rowCount), dy = frame.height * .77;
+  const dz = depth / Math.max(1, layout.rowCount);
   const projectValue = (value: number) => {
     const ratio = limit(proportion(value, domain));
-    return frame.height * .87 - dy * (options.zAxis?.reversed ? 1 - ratio : ratio);
+    return gridHeight(frame.height, true, options.zAxis?.reversed ? 1 - ratio : ratio);
   };
   const zero = projectValue(0);
   for (const cell of cells) {
