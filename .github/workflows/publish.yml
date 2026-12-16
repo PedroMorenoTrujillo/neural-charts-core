@@ -14,6 +14,9 @@ concurrency:
 
 jobs:
   verify:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -25,9 +28,25 @@ jobs:
         with:
           node-version: '22.22.3'
           package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node tooling/release.mjs verify
+      - name: Restore only verified main packages for this SHA
+        id: restored
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/ci-proof.mjs restore
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.restored.outputs.reuse != 'true'
       - run: npm run check
+        if: steps.restored.outputs.reuse != 'true'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: checked-core-archive
+          path: |
+            work/package-check/*.tgz
+            work/reports/package-current.json
+          if-no-files-found: error
+          retention-days: 14
 
   publish:
     if: github.event_name == 'push'
@@ -48,9 +67,11 @@ jobs:
           node-version: '22.22.3'
           package-manager-cache: false
       - run: npm install --global npm@12.2.1 --ignore-scripts --no-audit --no-fund
-      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node tooling/release.mjs verify
-      - run: npm run check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: checked-core-archive
+          path: work
       - name: Publish verified archive using npm trusted publishing
         run: node tooling/release.mjs publish
       - name: Record GitHub release
