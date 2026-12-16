@@ -175,6 +175,7 @@ const receipt = {version: metadata.version, status: 'passed', runtimeModules: ja
   files: packed.files.length, unpackedBytes: packed.unpackedSize, sha512: packed.integrity,
   readmeExamples: examples.filter(source => source.includes('import ')).length,
   noDomTypes: true, noRuntimeDependencies: true};
+mkdirSync(path.join(root, 'work/reports'), {recursive: true});
 writeFileSync(path.join(root, 'work/reports/package-current.json'), JSON.stringify(receipt, null, 2));
 rmSync(consumer, {recursive: true, force: true});
 console.log('Package boundary and isolated consumer passed: ' + JSON.stringify(receipt));
