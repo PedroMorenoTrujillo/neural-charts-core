@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {appendFileSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -45,6 +46,9 @@ switch (process.argv[2]) {
     const receipt = JSON.parse(readFileSync(new URL('../work/reports/package-current.json', import.meta.url), 'utf8'));
     assert.equal(receipt.status, 'passed');
     assert.equal(receipt.version, version);
+    const archive = 'work/package-check/neural-charts-core-' + version + '.tgz';
+    const digest = createHash('sha512').update(readFileSync(new URL('../' + archive, import.meta.url))).digest('base64');
+    assert.equal('sha512-' + digest, receipt.sha512, 'Downloaded Core archive differs from the verified package');
     const before = await registryVersion();
     if (before) {
       assert.equal(before.dist?.integrity, receipt.sha512, 'Published version has different bytes; never overwrite it');
@@ -55,7 +59,6 @@ switch (process.argv[2]) {
       const metadata = await metadataResponse.json();
       const latest = metadata['dist-tags']?.latest;
       if (latest) assert(compareReleaseVersions(version, latest) >= 0, 'Refusing to move npm latest to an older release');
-      const archive = 'work/package-check/neural-charts-core-' + version + '.tgz';
       console.log(command('npm', ['publish', archive, '--access', 'public', '--tag', 'latest', '--provenance']));
     }
     const published = await waitForRegistry(registryVersion, {
