@@ -27,7 +27,8 @@ const verify = () => {
   assert.equal(lock.packages[''].version, version);
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   assert(readme.includes('Version ' + version), 'README version is stale');
-  assert(readme.includes('npm install @neural-charts/core@' + version), 'Install example is stale');
+  assert(/^npm install @neural-charts\/core\s*$/m.test(readme), 'Install example must use the latest npm version');
+  assert(!/^npm install @neural-charts\/core@/m.test(readme), 'Install example must not pin a version');
   if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, tag, 'Tag must match package version');
   if (process.env.GITHUB_ACTIONS === 'true') {
     assert.equal(process.env.GITHUB_REPOSITORY, 'PedroMorenoTrujillo/neural-charts-core');

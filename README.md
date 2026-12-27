@@ -6,10 +6,10 @@ Framework-independent chart planning engine. It calculates layout, domains, scal
 
 ## Quick start
 
-Version 0.3.2 requires Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations.
+Version 1.0.0 requires Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations. Version 1.0.0 establishes the existing 0.3.2 public contract as stable; no renderer or mathematical API changes are introduced.
 
 ```sh
-npm install @neural-charts/core@0.3.2
+npm install @neural-charts/core
 ```
 
 Call `planChart` with domain data and the available size. The result gives the renderer a frame or a validation diagnostic.
@@ -62,10 +62,10 @@ Use stable IDs when updating series and points, and use `null` for a missing mea
 
 Motor de planificación de gráficas independiente del framework. Calcula escalas, distribución, geometría y diagnósticos a partir de datos tipados. Puedes usarlo para implementar un renderer o a través de [Neural Charts Web](https://charts.neuralui.org/) y [Charts Native](https://charts-native.neuralui.org/).
 
-Usa Node.js 22 o posterior.
+La versión 1.0.0 requiere Node.js 22 o posterior y estabiliza el contrato público de 0.3.2 sin modificar la API matemática ni de renderizado.
 
 ```sh
-npm install @neural-charts/core@0.3.2
+npm install @neural-charts/core
 ```
 
 En el [ejemplo anterior](#quick-start), `planChart` recibe los datos de una serie y el tamaño disponible. Si los datos son válidos, el resultado contiene el plan que dibuja el renderer. Si hay un error de validación, contiene un diagnóstico que la aplicación puede mostrar. Conserva los identificadores al actualizar la serie y usa `null` para una medición ausente.
