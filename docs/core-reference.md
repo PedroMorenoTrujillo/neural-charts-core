@@ -120,7 +120,7 @@ Planning is synchronous. Inputs are owned internally so subsequent caller mutati
 | `width`, `height` | `number` | Required logical dimensions, each finite and between 64 and 10,000 inclusive. |
 | `hiddenSeriesIds` | `readonly string[]` | Series or legend identities to hide. IDs come from the current frame's legend. |
 | `stacking` | `'sum' \| 'percent'` | Available for `area`, `column` and `pictorial`. Horizontal columns retain bar orientation. Other families return an invalid result. |
-| `viewport` | `PlanViewportConfig` | Enabled axes and optional controlled data-domain window. See viewport example below. |
+| `viewport` | `PlanViewportConfig` | Enabled axes and optional controlled data-domain window. Omit `value` or pass `{}` for the full domain. Explicit `null`, numbers and arrays are invalid windows. Explicit `undefined` is invalid JSON. See viewport example below. |
 | `references` | `readonly PlanReference[]` | Named X/Y reference values, projected where supported by the family. Style and label rendering belong to the host. |
 | `referenceBands` | `readonly PlanReferenceBand[]` | Up to 32 named intervals in represented axis units; clipped boxes retain their original endpoints. Paint belongs to the host. |
 | `scales` | `PlanScales` | Optional base-10 logarithmic X/Y projection for line, scatter and bubble. Original values stay unchanged; known log coordinates, domains and decorations must be positive. |

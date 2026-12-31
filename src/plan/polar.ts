@@ -29,9 +29,9 @@ const reading = (layer: PlanRadarLayer): readonly Reading[] => {
 function layerError(layer: PlanRadarLayer): string | undefined {
   if (!layer || !Array.isArray(layer.data) || Object.keys(layer).some(key => !radarSeriesKeys.includes(key))) return 'BAD_RADAR_SERIES';
   if (layer.mark !== undefined && !radarMarks.includes(layer.mark)) return 'BAD_RADAR_MARK';
-  if (layer.mark !== 'range' && layer.mark !== 'bubble') return;
   for (const point of layer.data) {
     if (!point || typeof point !== 'object' || Array.isArray(point)) return 'BAD_RADAR_POINT';
+    if (layer.mark !== 'range' && layer.mark !== 'bubble') continue;
     const keys = 'low' in point ? ['id','x','low','high'] : ['id','x','y','size'];
     if (Object.keys(point).some(key => !keys.includes(key))) return 'BAD_RADAR_POINT';
     if ('low' in point) {

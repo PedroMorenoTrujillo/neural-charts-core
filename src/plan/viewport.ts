@@ -30,7 +30,7 @@ export function preparePlanViewport(axes:Parameters<typeof cartesianViewportCont
   if(config===undefined)return ok(null);
   if(!config||typeof config!=='object'||Object.keys(config).some(key=>!['axes','value'].includes(key)))return invalid('INVALID_CONFIG','BAD_VIEWPORT','options.viewport');
   const context=cartesianViewportContext(axes,domains);if(context.status==='invalid')return context;
-  return prepareViewport({mode:'controlled',axes:config.axes,value:config.value??{}},context.value);
+  return prepareViewport({mode:'controlled',axes:config.axes,value:config.value===undefined?{}:config.value},context.value);
 }
 export function planViewportState(viewport:Viewport|null,displayed:ViewportDomains,axes:Readonly<{x:AxisInput;y:AxisInput}>,plot?:Plot):PlanViewportState|undefined{
   if(!viewport)return undefined;

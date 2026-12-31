@@ -13,6 +13,23 @@ const column = {family: 'column', title: 'Actuals', axes: {x: {type: 'category',
 const chart = (input: unknown, options: unknown = size) => planCartesianChart(input as PlanSpec, options as PlanOptions);
 
 describe('standalone Cartesian package boundary', () => {
+  it.each(['linear', 'log'] as const)('only defaults an omitted viewport window (%s)', scale => {
+    const source = {...line, axes: {...line.axes, y: {...numeric, domain: [1, 100] as const}}};
+    const options = scale === 'log' ? {...size, scales: {y: {type: 'log' as const}}} : size;
+    for (const plan of [planChart, planCartesianChart]) {
+      const run = (window: object) => plan(source, {...options, viewport: {axes: 'x', ...window}});
+      expect(plan(source, options)).toMatchObject({status: 'ok', frame: {}});
+      const full = run({});
+      expect(full).toMatchObject({status: 'ok', frame: {viewport: {value: {}}}});
+      expect(run({value: {}})).toEqual(full);
+      expect(run({value: {x: [20, 90]}})).toMatchObject({status: 'ok', frame: {viewport: {value: {x: [20, 90]}}}});
+      for (const value of [null, 0, false, '', [], [0, 100]]) {
+        expect(run({value})).toMatchObject({status: 'invalid', diagnostic: {reason: 'BAD_SPEC', path: 'viewport.value'}});
+      }
+      expect(run({value: undefined})).toMatchObject({status: 'invalid', diagnostic: {reason: 'BAD_JSON'}});
+    }
+  });
+
   it.each([
     [null, 'UNKNOWN_OPTION', 'options'],
     [{...size, unknown: true}, 'UNKNOWN_OPTION', 'options'],

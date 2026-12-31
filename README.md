@@ -6,7 +6,7 @@ Framework-independent chart planning engine. It calculates layout, domains, scal
 
 ## Quick start
 
-Version 1.0.0 requires Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations. Version 1.0.0 establishes the existing 0.3.2 public contract as stable; no renderer or mathematical API changes are introduced.
+Version 1.0.1 requires Node.js 22 or later. The package ships ESM JavaScript and TypeScript declarations. This patch rejects explicit null viewport windows and improves invalid point diagnostics for scatter, bubble and radar charts.
 
 ```sh
 npm install @neural-charts/core
@@ -62,7 +62,7 @@ Use stable IDs when updating series and points, and use `null` for a missing mea
 
 Motor de planificación de gráficas independiente del framework. Calcula escalas, distribución, geometría y diagnósticos a partir de datos tipados. Puedes usarlo para implementar un renderer o a través de [Neural Charts Web](https://charts.neuralui.org/) y [Charts Native](https://charts-native.neuralui.org/).
 
-La versión 1.0.0 requiere Node.js 22 o posterior y estabiliza el contrato público de 0.3.2 sin modificar la API matemática ni de renderizado.
+La versión 1.0.1 requiere Node.js 22 o posterior. Esta revisión rechaza las ventanas de visualización con valor nulo explícito y mejora los diagnósticos de puntos inválidos en gráficos de dispersión, burbujas y radar.
 
 ```sh
 npm install @neural-charts/core
