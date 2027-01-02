@@ -69,6 +69,7 @@ export function planAdditional(spec:PlanPieSpec|PlanDonutSpec|PlanSingleGaugeSpe
   for(const s of source){
     if(Object.keys(s).some(k=>!['id','name','color','data'].includes(k)))return invalidPlan('UNKNOWN_OPTION','series');
     for(const point of s.data){
+    if(!point || typeof point!=='object' || Array.isArray(point))return invalidPlan('BAD_SPEC','series.data');
     const size = scatter ? 0 : point.z ?? NaN;
     if(!scatter&&(!Number.isFinite(size)||size<0))return invalidPlan('BAD_BUBBLE_SIZE','series.data.z');
     const spatialZ = scatter ? point.z : 'spatialZ' in point ? point.spatialZ : undefined;

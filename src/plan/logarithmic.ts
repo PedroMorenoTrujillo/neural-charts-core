@@ -37,6 +37,9 @@ export function planLogarithmic(spec:PlanSpec,options:PlanOptions,prepareScatter
   if(spec.family!=='line'&&spec.family!=='scatter'&&spec.family!=='bubble')throw Error('Unreachable');
   if(options.stacking!==undefined||options.stackGroups!==undefined||options.circular!==undefined||options.wordcloudText!==undefined)fail('INCOMPATIBLE_LOG_OPTION','options');
   if(Object.keys(spec).some(k=>!['family','title','description','axes','series'].includes(k)&&(k!=='jitter'||spec.family!=='scatter')))fail('UNKNOWN_OPTION','spec');
+  // Validate before spreading. Null, primitives and empty arrays otherwise become an empty window.
+  const configured=options.viewport?.value;
+  if(configured!==undefined&&(!configured||typeof configured!=='object'||Array.isArray(configured)))fail('BAD_SPEC','viewport.value');
   const jitterConfig = spec.family === 'scatter' ? spec.jitter : undefined;
   if (jitterConfig !== undefined && !validScatterJitter(jitterConfig)) fail('BAD_SCATTER_JITTER', 'spec.jitter');
   const scales=options.scales;if(!scales||typeof scales!=='object'||Array.isArray(scales)||!Object.keys(scales).length||Object.keys(scales).some(k=>k!=='x'&&k!=='y'))fail('BAD_LOG_SCALES','options.scales');
@@ -49,7 +52,10 @@ export function planLogarithmic(spec:PlanSpec,options:PlanOptions,prepareScatter
   const hidden=options.hiddenSeriesIds??[],state={hiddenSeriesIds:[...hidden]},width=options.width,height=options.height,palette=defaultPalette('light',false).series;
   if(!Array.isArray(spec.series)||spec.series.length>planSeriesLimit(spec.family,options.stacking)||spec.series.reduce((n,s)=>n+(Array.isArray(s?.data)?s.data.length:10001),0)>10000)fail('INPUT_LIMIT','series');
   if(spec.axes?.x.type==='category'&&spec.axes.x.values.length>64)fail('LABEL_LIMIT','axes.x.values');
-  for(const [si,s]of spec.series.entries())for(const [pi,p]of s.data.entries())for(const axis of ['x','y'] as const)if(logs[axis]&&p[axis]!==null&&!(typeof p[axis]==='number'&&p[axis]>0&&Number.isFinite(p[axis])))fail('NONPOSITIVE_LOG_VALUE',`series[${si}].data[${pi}].${axis}`);
+  for(const [si,s]of spec.series.entries())for(const [pi,p]of s.data.entries()){
+    if(!p || typeof p!=='object' || Array.isArray(p)) fail('BAD_SPEC','series.data');
+    for(const axis of ['x','y'] as const)if(logs[axis]&&p[axis]!==null&&!(typeof p[axis]==='number'&&p[axis]>0&&Number.isFinite(p[axis])))fail('NONPOSITIVE_LOG_VALUE',`series[${si}].data[${pi}].${axis}`);
+  }
   const refs=must(validatePlanReferences(options.references,spec)),bands=must(validatePlanReferenceBands(options.referenceBands,spec));
   for(const [i,r]of (refs??[]).entries())if(logs[r.axis]&&!(typeof r.value==='number'&&r.value>0))fail('NONPOSITIVE_LOG_REFERENCE',`options.references[${i}].value`);
   for(const [i,b]of (bands??[]).entries())if(logs[b.axis]&&!(typeof b.from==='number'&&b.from>0&&typeof b.to==='number'&&b.to>0))fail('NONPOSITIVE_LOG_BAND',`options.referenceBands[${i}]`);
@@ -78,7 +84,7 @@ export function planLogarithmic(spec:PlanSpec,options:PlanOptions,prepareScatter
   const fullTicks=(axis:'x'|'y')=>{const d=full[axis],a=sourceAxes[axis];if(!d||logs[axis]||a.type==='category')return null;return selectTicks(d,a,a.nice??(axis==='y'&&!a.domain));};
   const xt=fullTicks('x'),yt=fullTicks('y');if(xt)full.x=xt.domain;if(yt)full.y=yt.domain;
   if(!full.y||sourceAxes.x.type!=='category'&&!full.x)fail('BAD_LOG_DOMAIN','axes');
-  const configured=options.viewport?.value,window:MutableWindow={...configured};
+  const window:MutableWindow={...configured};
   // A tiny displayed window inside an enormous full domain must retain its
   // own precision. Two full-origin logarithms can round to the same double.
   const origin={x:full.x?.[0]??1,y:full.y[0]};
